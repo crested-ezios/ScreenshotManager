@@ -15,11 +15,15 @@
 #   GakuMotion (..\..\GakuMotion\dev\include\):
 #     include\GakuMotionStageState.h
 #
+#   GakuAutoTools (..\..\GakuAutoTools\include\):
+#     include\GakuAutoToolsRegistry.h
+#
 [CmdletBinding()]
 param(
     [string]$RepoRoot = '',
     [string]$LoaderIncludeRoot = '',
-    [string]$MotionIncludeRoot = ''
+    [string]$MotionIncludeRoot = '',
+    [string]$AutoToolsIncludeRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,10 +44,14 @@ if ([string]::IsNullOrWhiteSpace($LoaderIncludeRoot)) {
 if ([string]::IsNullOrWhiteSpace($MotionIncludeRoot)) {
     $MotionIncludeRoot = [IO.Path]::GetFullPath((Join-Path $RepoRoot '..\..\GakuMotion\dev\include'))
 }
+if ([string]::IsNullOrWhiteSpace($AutoToolsIncludeRoot)) {
+    $AutoToolsIncludeRoot = [IO.Path]::GetFullPath((Join-Path $RepoRoot '..\..\GakuAutoTools\include'))
+}
 
 Write-Host "ScreenshotManager : $RepoRoot"
 Write-Host "GakuLoader        : $LoaderIncludeRoot"
 Write-Host "GakuMotion        : $MotionIncludeRoot"
+Write-Host "GakuAutoTools     : $AutoToolsIncludeRoot"
 
 $groups = @(
     @{
@@ -62,6 +70,13 @@ $groups = @(
         Root = $MotionIncludeRoot
         Headers = @(
             'GakuMotionStageState.h'
+        )
+    },
+    @{
+        Label = 'GakuAutoTools'
+        Root = $AutoToolsIncludeRoot
+        Headers = @(
+            'GakuAutoToolsRegistry.h'
         )
     }
 )

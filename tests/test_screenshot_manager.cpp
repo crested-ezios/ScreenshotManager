@@ -11,9 +11,11 @@
 #include "../include/GakuPaths.h"
 #include "../include/GakuScreenshot.h"
 #include "../include/GakuWebPanel.h"
+#include "../include/GakuAutoToolsRegistry.h"
 #include "../include/GakuMotionStageState.h"
 #include "../src/AlphaMatte.hpp"
 #include "../src/WicImageWriter.hpp"
+#include "../src/ScreenshotAutoTools.hpp"
 #include "../src/ScreenshotConfig.hpp"
 #include "../src/ScreenshotEngine.hpp"
 #include "../src/ScreenshotWebPanel.hpp"
@@ -321,6 +323,134 @@ namespace
         GakuHostApi MakeApi()
         {
             return GakuHostApi{GAKU_ABI_VERSION, sizeof(GakuHostApi), this, &QueryService, &RegisterService};
+        }
+    };
+
+    struct FakeAutoToolsRegistry
+    {
+        struct StoredTool
+        {
+            std::string ownerPluginId;
+            std::string name;
+            std::string description;
+            std::string inputSchemaJson;
+            uint32_t executionThread{0};
+            GakuAutoToolsInvokeFn invoke{nullptr};
+            void* userData{nullptr};
+        };
+
+        std::mutex mutex;
+        std::map<std::string, StoredTool> tools;
+        bool hasProvider{false};
+        std::string providerOwnerId;
+        GakuAutoToolsCaptureFrameFn captureBgr24{nullptr};
+        void* providerUserData{nullptr};
+
+        uint32_t registerToolCalls{0};
+        uint32_t unregisterToolCalls{0};
+        uint32_t unregisterOwnerCalls{0};
+        uint32_t registerFrameProviderCalls{0};
+        uint32_t unregisterFrameProviderCalls{0};
+
+        static FakeAutoToolsRegistry* FromCtx(void* ctx) { return static_cast<FakeAutoToolsRegistry*>(ctx); }
+
+        static GakuStatus RegisterTool(void* ctx, const GakuAutoToolsToolDescV1* desc)
+        {
+            auto* r = FromCtx(ctx);
+            if (!r || !desc || !desc->name || !desc->ownerPluginId || !desc->invoke)
+                return GAKU_E_INVALID_ARGUMENT;
+            if (desc->abiVersion != GAKU_AUTOTOOLS_REGISTRY_VERSION) return GAKU_E_VERSION;
+            if (desc->structSize < sizeof(GakuAutoToolsToolDescV1)) return GAKU_E_SIZE;
+            std::lock_guard<std::mutex> lock(r->mutex);
+            ++r->registerToolCalls;
+            StoredTool t;
+            t.ownerPluginId = desc->ownerPluginId;
+            t.name = desc->name;
+            t.description = desc->description ? desc->description : "";
+            t.inputSchemaJson = desc->inputSchemaJson ? desc->inputSchemaJson : "{}";
+            t.executionThread = desc->executionThread;
+            t.invoke = desc->invoke;
+            t.userData = desc->userData;
+            r->tools[t.name] = std::move(t);
+            return GAKU_OK;
+        }
+
+        static GakuStatus UnregisterTool(void* ctx, const char* name)
+        {
+            auto* r = FromCtx(ctx);
+            if (!r || !name) return GAKU_E_INVALID_ARGUMENT;
+            std::lock_guard<std::mutex> lock(r->mutex);
+            ++r->unregisterToolCalls;
+            r->tools.erase(name);
+            return GAKU_OK;
+        }
+
+        static GakuStatus UnregisterOwner(void* ctx, const char* ownerPluginId)
+        {
+            auto* r = FromCtx(ctx);
+            if (!r || !ownerPluginId) return GAKU_E_INVALID_ARGUMENT;
+            std::lock_guard<std::mutex> lock(r->mutex);
+            ++r->unregisterOwnerCalls;
+            for (auto it = r->tools.begin(); it != r->tools.end();)
+            {
+                if (it->second.ownerPluginId == ownerPluginId)
+                    it = r->tools.erase(it);
+                else
+                    ++it;
+            }
+            return GAKU_OK;
+        }
+
+        static GakuStatus RegisterFrameProvider(void* ctx, const GakuAutoToolsFrameProviderV1* provider)
+        {
+            auto* r = FromCtx(ctx);
+            if (!r || !provider || !provider->ownerPluginId || !provider->captureBgr24)
+                return GAKU_E_INVALID_ARGUMENT;
+            if (provider->abiVersion != GAKU_AUTOTOOLS_REGISTRY_VERSION) return GAKU_E_VERSION;
+            if (provider->structSize < sizeof(GakuAutoToolsFrameProviderV1)) return GAKU_E_SIZE;
+            std::lock_guard<std::mutex> lock(r->mutex);
+            ++r->registerFrameProviderCalls;
+            r->hasProvider = true;
+            r->providerOwnerId = provider->ownerPluginId;
+            r->captureBgr24 = provider->captureBgr24;
+            r->providerUserData = provider->userData;
+            return GAKU_OK;
+        }
+
+        static GakuStatus UnregisterFrameProvider(void* ctx, const char* ownerPluginId)
+        {
+            auto* r = FromCtx(ctx);
+            if (!r || !ownerPluginId) return GAKU_E_INVALID_ARGUMENT;
+            std::lock_guard<std::mutex> lock(r->mutex);
+            ++r->unregisterFrameProviderCalls;
+            if (r->hasProvider && r->providerOwnerId == ownerPluginId)
+            {
+                r->hasProvider = false;
+                r->providerOwnerId.clear();
+                r->captureBgr24 = nullptr;
+                r->providerUserData = nullptr;
+            }
+            return GAKU_OK;
+        }
+
+        GakuAutoToolsRegistryV1 MakeTable()
+        {
+            GakuAutoToolsRegistryV1 tbl{};
+            tbl.abiVersion = GAKU_AUTOTOOLS_REGISTRY_VERSION;
+            tbl.structSize = sizeof(GakuAutoToolsRegistryV1);
+            tbl.context = this;
+            tbl.registerTool = &RegisterTool;
+            tbl.unregisterTool = &UnregisterTool;
+            tbl.unregisterOwner = &UnregisterOwner;
+            tbl.registerFrameProvider = &RegisterFrameProvider;
+            tbl.unregisterFrameProvider = &UnregisterFrameProvider;
+            return tbl;
+        }
+
+        void InstallInto(FakeHost& host)
+        {
+            const GakuAutoToolsRegistryV1 tbl = MakeTable();
+            FakeHost::RegisterService(&host, GAKU_SERVICE_AUTOTOOLS_REGISTRY, sizeof(tbl), &tbl);
         }
     };
 
@@ -1294,8 +1424,35 @@ namespace
             "DLL config.set persisted config.json via GakuPaths");
 
         desc.onTick(pluginState, 0.016f);
+
+        // Verify compiled DLL also lazily connects to gakuautotools.registry/v1 in onTick and unregisters in shutdown.
+        FakeAutoToolsRegistry dllAutoToolsReg;
+        dllAutoToolsReg.InstallInto(host);
+        desc.onTick(pluginState, 0.016f);
+        Check(dllAutoToolsReg.hasProvider && dllAutoToolsReg.tools.count("screenshot.capabilities") == 1u &&
+              dllAutoToolsReg.tools.count("screenshot.capture_3d") == 1u,
+            "Compiled DLL lazily registers gakuautotools.registry/v1 frame provider and tools on onTick");
+
+        if (dllAutoToolsReg.tools.count("screenshot.capabilities") == 1u)
+        {
+            const auto& dllCapTool = dllAutoToolsReg.tools.at("screenshot.capabilities");
+            char capJson[512]{};
+            uint32_t capNeeded = 0;
+            Check(dllCapTool.invoke(dllCapTool.userData, "{}", sizeof(capJson), capJson, &capNeeded) == GAKU_OK,
+                "Compiled DLL screenshot.capabilities tool invoke succeeded");
+            GakuMotion::jsonlite::Value capParsed;
+            std::string capErr;
+            Check(GakuMotion::jsonlite::ParseText(capJson, capParsed, capErr) &&
+                  capParsed.BoolPath("ok", false) && capParsed.BoolPath("greenScreenDetected", false),
+                "Compiled DLL screenshot.capabilities reports ok=true and greenScreenDetected=true");
+        }
+
         desc.shutdown(pluginState);
         Check(host.hotkeyUnregistered, "Shutdown unregisters take-screenshot hotkey");
+        Check(!dllAutoToolsReg.hasProvider && dllAutoToolsReg.tools.empty() &&
+              dllAutoToolsReg.unregisterFrameProviderCalls == 1u &&
+              dllAutoToolsReg.unregisterOwnerCalls == 1u,
+            "Compiled DLL Shutdown unregisters gakuautotools.registry/v1 frame provider and tools");
 
         GakuScreenshotServiceV1 capSvcCheck{};
         if (host.services["screenshotmanager.capture/v1"].size() == sizeof(capSvcCheck))
@@ -1719,6 +1876,302 @@ namespace
             engine.Shutdown();
         }
     }
+
+    // ---- Test 10: Optional GakuAutoTools Registry Adapter ------------------
+
+    void TestAutoToolsRegistryAdapter()
+    {
+        BeginTest("Optional GakuAutoTools Registry Adapter (Lazy Connect, Tools, FrameProvider, Unregister)");
+
+        const std::filesystem::path dir = MakeTempTestDir(L"AutoTools");
+        constexpr uint32_t W = 8;
+        constexpr uint32_t H = 4;
+
+        FakeHost host;
+        host.localRoot = dir;
+        host.configRoot = dir / L"Configs" / L"screenshotmanager";
+        host.userDataRoot = dir / L"UserData" / L"screenshotmanager";
+        host.greenScreenActive = 1u;
+
+        // Track main-thread queue manually so we can test cross-thread ArmPresentCapture dispatch.
+        struct MainThreadQueue
+        {
+            std::thread::id mainTid{std::this_thread::get_id()};
+            std::mutex mutex;
+            std::vector<std::pair<GakuTaskFn, void*>> tasks;
+            uint32_t enqueuedCount{0};
+
+            static uint32_t IsMain(void* ctx)
+            {
+                auto* q = static_cast<MainThreadQueue*>(ctx);
+                return (q && std::this_thread::get_id() == q->mainTid) ? 1u : 0u;
+            }
+
+            static GakuStatus Enqueue(void* ctx, GakuTaskFn fn, void* ud)
+            {
+                auto* q = static_cast<MainThreadQueue*>(ctx);
+                if (!q || !fn) return GAKU_E_INVALID_ARGUMENT;
+                std::lock_guard<std::mutex> lock(q->mutex);
+                q->tasks.emplace_back(fn, ud);
+                ++q->enqueuedCount;
+                return GAKU_OK;
+            }
+
+            void Drain()
+            {
+                std::vector<std::pair<GakuTaskFn, void*>> local;
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    local.swap(tasks);
+                }
+                for (auto& item : local)
+                    item.first(item.second);
+            }
+        } mtQueue;
+
+        GakuMainThreadService mtSvc{
+            GAKU_SERVICE_VERSION, sizeof(GakuMainThreadService), &mtQueue,
+            &MainThreadQueue::Enqueue, &MainThreadQueue::IsMain
+        };
+        GakuLogService logSvc{GAKU_SERVICE_VERSION, sizeof(GakuLogService), &host, &FakeHost::LogWrite};
+        const GakuHostApi hostApi = host.MakeApi();
+
+        // Build a host wrapper whose GAKU_SERVICE_MAIN_THREAD uses mtQueue.
+        struct MtHostBridge
+        {
+            FakeHost* base;
+            GakuMainThreadService mt;
+            static GakuStatus Query(void* ctx, const char* name, uint32_t ver, uint32_t sz, void* out)
+            {
+                auto* b = static_cast<MtHostBridge*>(ctx);
+                if (std::strcmp(name, GAKU_SERVICE_MAIN_THREAD) == 0)
+                {
+                    if (ver != GAKU_SERVICE_VERSION) return GAKU_E_VERSION;
+                    if (sz < sizeof(GakuMainThreadService)) return GAKU_E_SIZE;
+                    std::memcpy(out, &b->mt, sizeof(b->mt));
+                    return GAKU_OK;
+                }
+                return FakeHost::QueryService(b->base, name, ver, sz, out);
+            }
+        } mtBridge{&host, mtSvc};
+        GakuHostApi threadedApi{GAKU_ABI_VERSION, sizeof(GakuHostApi), &mtBridge, &MtHostBridge::Query, &FakeHost::RegisterService};
+
+        ScreenshotManager::ConfigStore configStore;
+        configStore.Configure(host.configRoot / L"config.json",
+            ScreenshotManager::PathToUtf8(dir / L"Out"), []() { return true; });
+
+        ScreenshotManager::ScreenshotEngine engine;
+        engine.SetHostApi(&threadedApi);
+        engine.SetTestPresentHookOverride(true);
+        engine.InitializeWorker();
+        engine.SetTestRenderHook(
+            [&](uint32_t w, uint32_t h, bool dualPass,
+                std::vector<uint8_t>& outB, std::vector<uint8_t>& outW,
+                ScreenshotManager::PixelOrientation& outOrient, std::string&) -> bool {
+                const size_t n = static_cast<size_t>(w) * h * 4u;
+                outB.assign(n, 0);
+                if (dualPass) outW.assign(n, 0);
+                outOrient = ScreenshotManager::ScreenshotEngine::OffscreenRenderOrientation();
+                for (uint32_t i = 0; i < w * h; ++i)
+                {
+                    // Bottom-up or uniform test pattern; corner (0, 0) opaque subject
+                    if (i == 0)
+                    {
+                        outB[0] = 12; outB[1] = 34; outB[2] = 56; outB[3] = 255;
+                        if (dualPass) { outW[0] = 12; outW[1] = 34; outW[2] = 56; outW[3] = 255; }
+                    }
+                    else
+                    {
+                        outB[i * 4u + 0] = 0; outB[i * 4u + 1] = 0; outB[i * 4u + 2] = 0; outB[i * 4u + 3] = 255;
+                        if (dualPass) { outW[i * 4u + 0] = 224; outW[i * 4u + 1] = 224; outW[i * 4u + 2] = 224; outW[i * 4u + 3] = 255; }
+                    }
+                }
+                return true;
+            },
+            W, H);
+
+        ScreenshotManager::AutoToolsAdapter adapter;
+        adapter.Configure(&threadedApi, &mtSvc, &logSvc, &engine, &configStore);
+
+        // 1. When GakuAutoTools is absent, OnRuntimeReady and OnTick stay cleanly unconnected.
+        adapter.OnRuntimeReady();
+        Check(!adapter.IsConnected(), "OnRuntimeReady leaves adapter unconnected when registry is absent");
+
+        // 2. Simulate GakuAutoTools loading later and registering gakuautotools.registry/v1 before OnTick.
+        FakeAutoToolsRegistry fakeReg;
+        fakeReg.InstallInto(host);
+        adapter.OnTick();
+        Check(adapter.IsConnected(), "OnTick lazily connects to gakuautotools.registry/v1");
+        Check(fakeReg.hasProvider && fakeReg.providerOwnerId == "screenshotmanager" && fakeReg.captureBgr24 != nullptr,
+            "Frame provider registered for owner screenshotmanager");
+        Check(fakeReg.tools.count("screenshot.capabilities") == 1u &&
+              fakeReg.tools.count("screenshot.capture_3d") == 1u,
+            "Registered screenshot.capabilities and screenshot.capture_3d tools");
+        Check(fakeReg.tools["screenshot.capabilities"].ownerPluginId == "screenshotmanager" &&
+              fakeReg.tools["screenshot.capabilities"].executionThread == GAKU_AUTOTOOLS_THREAD_ANY &&
+              fakeReg.tools["screenshot.capture_3d"].ownerPluginId == "screenshotmanager" &&
+              fakeReg.tools["screenshot.capture_3d"].executionThread == GAKU_AUTOTOOLS_THREAD_ANY,
+            "Registered tools use ownerPluginId=screenshotmanager and GAKU_AUTOTOOLS_THREAD_ANY");
+
+        // Calling OnTick again does not duplicate registrations.
+        adapter.OnTick();
+        Check(fakeReg.registerToolCalls == 2u && fakeReg.registerFrameProviderCalls == 1u,
+            "Subsequent OnTick skips duplicate registrations");
+
+        // 3. Test screenshot.capabilities (sizing probe + JSON output)
+        {
+            const auto& capTool = fakeReg.tools.at("screenshot.capabilities");
+            uint32_t reqBytes = 0;
+            Check(capTool.invoke(capTool.userData, "{}", 0u, nullptr, &reqBytes) == GAKU_E_SIZE && reqBytes > 0u,
+                "screenshot.capabilities returns GAKU_E_SIZE with requiredBytes when buffer is null");
+
+            std::vector<char> resp(reqBytes, '\0');
+            uint32_t reqBytes2 = 0;
+            Check(capTool.invoke(capTool.userData, "{}", static_cast<uint32_t>(resp.size()), resp.data(), &reqBytes2) == GAKU_OK,
+                "screenshot.capabilities succeeds with exact buffer capacity");
+
+            GakuMotion::jsonlite::Value parsed;
+            std::string perr;
+            Check(GakuMotion::jsonlite::ParseText(resp.data(), parsed, perr) && parsed.IsObject(),
+                "screenshot.capabilities returned valid JSON");
+            Check(parsed.BoolPath("ok", false) && parsed.BoolPath("available", false) &&
+                  parsed.BoolPath("runtimeReady", false) && parsed.BoolPath("cameraAvailable", false) &&
+                  parsed.BoolPath("greenScreenDetected", false) &&
+                  parsed.IntPath("maxDimension", 0) == static_cast<int>(ScreenshotManager::kMaxCaptureDimension) &&
+                  parsed.IntPath("windowWidth", 0) == static_cast<int>(W) &&
+                  parsed.IntPath("windowHeight", 0) == static_cast<int>(H),
+                "screenshot.capabilities JSON fields match engine capabilities");
+        }
+
+        // 4. Test screenshot.capture_3d (explicit PNG opaque + transparent auto path + invalid args)
+        {
+            const auto& cap3dTool = fakeReg.tools.at("screenshot.capture_3d");
+            const std::filesystem::path outPng = dir / L"tool_capture_3d.png";
+            const std::string outPngEsc = ScreenshotManager::JsonString(ScreenshotManager::PathToUtf8(outPng));
+            const std::string args = "{\"width\":8,\"height\":4,\"format\":\"png\",\"alpha_mode\":\"opaque\",\"path\":" + outPngEsc + "}";
+
+            char resp[2048]{};
+            uint32_t reqBytes = 0;
+            // Run from a background thread to verify cross-thread tool invocation + main-thread drain.
+            GakuStatus invokeSt = GAKU_E_INTERNAL;
+            std::atomic<bool> done{false};
+            std::thread caller([&]() {
+                invokeSt = cap3dTool.invoke(cap3dTool.userData, args.c_str(), sizeof(resp), resp, &reqBytes);
+                done.store(true, std::memory_order_release);
+            });
+            for (int i = 0; i < 200 && !done.load(std::memory_order_acquire); ++i)
+            {
+                mtQueue.Drain();
+                engine.OnTick();
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            caller.join();
+
+            Check(invokeSt == GAKU_OK, "screenshot.capture_3d invoke returned GAKU_OK");
+            GakuMotion::jsonlite::Value parsed;
+            std::string perr;
+            Check(GakuMotion::jsonlite::ParseText(resp, parsed, perr) && parsed.IsObject(),
+                "screenshot.capture_3d returned valid JSON");
+            Check(parsed.BoolPath("ok", false) &&
+                  parsed.IntPath("state", -1) == static_cast<int>(GAKU_CAPTURE_SUCCEEDED) &&
+                  parsed.IntPath("width", 0) == static_cast<int>(W) &&
+                  parsed.IntPath("height", 0) == static_cast<int>(H) &&
+                  !parsed.BoolPath("hasAlpha", true) &&
+                  parsed.IntPath("errorCode", -1) == 0 &&
+                  parsed.StringPath("path", "") == ScreenshotManager::PathToUtf8(outPng),
+                "screenshot.capture_3d JSON result matches captured PNG metadata");
+            Check(std::filesystem::is_regular_file(outPng),
+                "screenshot.capture_3d wrote output file to disk");
+
+            // Invalid format returns ok=false cleanly
+            char errResp[512]{};
+            uint32_t errReq = 0;
+            Check(cap3dTool.invoke(cap3dTool.userData, "{\"format\":\"bmp\"}", sizeof(errResp), errResp, &errReq) == GAKU_OK,
+                "screenshot.capture_3d invalid format returns structured JSON response");
+            GakuMotion::jsonlite::Value errParsed;
+            Check(GakuMotion::jsonlite::ParseText(errResp, errParsed, perr) &&
+                  !errParsed.BoolPath("ok", true) && !errParsed.StringPath("error", "").empty(),
+                "screenshot.capture_3d invalid format reports ok=false with error");
+        }
+
+        // 5. Test captureBgr24 GAKU_E_SIZE sizing, cross-thread main-thread arming, and BGRA->BGR24 conversion
+        {
+            uint32_t outW = 0, outH = 0;
+            uint64_t outFrame = 0;
+            size_t reqBytes = 0;
+            char errBuf[256]{};
+
+            // Probe with outPixels == nullptr and 0x0 (auto window size 8x4 -> 96 bytes BGR24)
+            Check(fakeReg.captureBgr24(fakeReg.providerUserData, 0u, 0u,
+                    &outW, &outH, &outFrame, nullptr, 0u, &reqBytes, errBuf, sizeof(errBuf)) == GAKU_E_SIZE &&
+                  outW == W && outH == H && reqBytes == static_cast<size_t>(W) * H * 3u,
+                "captureBgr24 returns GAKU_E_SIZE with BGR24 requiredBytes when outPixels is null");
+
+            // Probe with undersized buffer (95 bytes)
+            std::vector<uint8_t> smallBuf(W * H * 3u - 1u, 0);
+            Check(fakeReg.captureBgr24(fakeReg.providerUserData, W, H,
+                    &outW, &outH, &outFrame, smallBuf.data(), smallBuf.size(), &reqBytes, errBuf, sizeof(errBuf)) == GAKU_E_SIZE &&
+                  reqBytes == static_cast<size_t>(W) * H * 3u,
+                "captureBgr24 returns GAKU_E_SIZE when capacity < requiredBytes");
+
+            // Full capture from background thread -> ArmPresentCapture enqueued to main thread -> Present simulated
+            std::vector<uint8_t> bgrOut(W * H * 3u, 0);
+            std::vector<uint8_t> simRgba(W * H * 4u, 0);
+            // Pixel (0, 0): R=10, G=20, B=30, A=255 -> expected BGR24: (30, 20, 10)
+            simRgba[0] = 10; simRgba[1] = 20; simRgba[2] = 30; simRgba[3] = 99;
+            // Pixel (7, 3): R=90, G=150, B=210, A=128 -> expected BGR24: (210, 150, 90)
+            const size_t lastRgbaIdx = (static_cast<size_t>(3) * W + 7u) * 4u;
+            simRgba[lastRgbaIdx + 0] = 90;
+            simRgba[lastRgbaIdx + 1] = 150;
+            simRgba[lastRgbaIdx + 2] = 210;
+            simRgba[lastRgbaIdx + 3] = 128;
+
+            GakuStatus capSt = GAKU_E_INTERNAL;
+            std::atomic<bool> capDone{false};
+            const uint32_t beforeEnqueue = mtQueue.enqueuedCount;
+            std::thread httpCaller([&]() {
+                capSt = fakeReg.captureBgr24(fakeReg.providerUserData, 0u, 0u,
+                    &outW, &outH, &outFrame, bgrOut.data(), bgrOut.size(), &reqBytes, errBuf, sizeof(errBuf));
+                capDone.store(true, std::memory_order_release);
+            });
+
+            bool presentSimulated = false;
+            for (int i = 0; i < 200 && !capDone.load(std::memory_order_acquire); ++i)
+            {
+                mtQueue.Drain();
+                if (!presentSimulated && mtQueue.enqueuedCount > beforeEnqueue)
+                {
+                    presentSimulated = engine.SimulatePresentBackbufferForTest(
+                        W, H, DXGI_FORMAT_R8G8B8A8_UNORM, simRgba.data(), W * 4u, 777u);
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            httpCaller.join();
+
+            Check(mtQueue.enqueuedCount > beforeEnqueue,
+                "captureBgr24 dispatched ArmPresentCapture onto gakuloader.main-thread");
+            Check(capSt == GAKU_OK && outW == W && outH == H && outFrame == 777u &&
+                  reqBytes == static_cast<size_t>(W) * H * 3u,
+                "captureBgr24 succeeded with expected dimensions, unityFrame, and requiredBytes");
+            Check(bgrOut[0] == 30 && bgrOut[1] == 20 && bgrOut[2] == 10,
+                "captureBgr24 converted pixel (0,0) BGRA8 to packed BGR24");
+            const size_t lastBgrIdx = (static_cast<size_t>(3) * W + 7u) * 3u;
+            Check(bgrOut[lastBgrIdx + 0] == 210 && bgrOut[lastBgrIdx + 1] == 150 && bgrOut[lastBgrIdx + 2] == 90,
+                "captureBgr24 converted pixel (7,3) BGRA8 to packed BGR24");
+        }
+
+        // 6. Clean unregister in Shutdown()
+        adapter.Shutdown();
+        Check(!adapter.IsConnected(), "Shutdown clears adapter connected state");
+        Check(fakeReg.unregisterFrameProviderCalls == 1u && !fakeReg.hasProvider,
+            "Shutdown unregisters frame provider cleanly");
+        Check(fakeReg.unregisterOwnerCalls == 1u && fakeReg.tools.empty(),
+            "Shutdown unregisters owner tools cleanly");
+
+        engine.Shutdown();
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
 } // namespace
 
 int main(int argc, char** argv)
@@ -1732,6 +2185,7 @@ int main(int argc, char** argv)
     TestCameraRenderBottomUpOrientation();
     TestWebPanelBridge();
     TestGakuLoaderPluginsAwareness();
+    TestAutoToolsRegistryAdapter();
 
     std::filesystem::path dllPath;
     if (argc > 1 && argv[1] && argv[1][0])

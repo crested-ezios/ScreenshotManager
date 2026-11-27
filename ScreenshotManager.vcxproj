@@ -77,6 +77,7 @@
     <ClCompile Include="src\ScreenshotManagerPlugin.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="include\GakuAutoToolsRegistry.h" />
     <ClInclude Include="include\GakuMotionStageState.h" />
     <ClInclude Include="include\GakuPaths.h" />
     <ClInclude Include="include\GakuPaths.hpp" />
@@ -86,6 +87,7 @@
     <ClInclude Include="include\GakuWebPanel.h" />
     <ClInclude Include="src\AlphaMatte.hpp" />
     <ClInclude Include="src\GkJsonLite.hpp" />
+    <ClInclude Include="src\ScreenshotAutoTools.hpp" />
     <ClInclude Include="src\ScreenshotConfig.hpp" />
     <ClInclude Include="src\ScreenshotEngine.hpp" />
     <ClInclude Include="src\ScreenshotWebPanel.hpp" />

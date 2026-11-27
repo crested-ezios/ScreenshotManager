@@ -11,6 +11,7 @@
 #include "../include/GakuPaths.hpp"
 #include "../include/GakuScreenshot.h"
 #include "../include/GakuWebPanel.h"
+#include "ScreenshotAutoTools.hpp"
 #include "ScreenshotConfig.hpp"
 #include "ScreenshotEngine.hpp"
 #include "ScreenshotWebPanel.hpp"
@@ -246,6 +247,7 @@ namespace
 
         ScreenshotManager::ConfigStore configStore;
         ScreenshotManager::ScreenshotEngine engine;
+        ScreenshotManager::AutoToolsAdapter autoTools;
         FolderBrowserState folderBrowser;
         std::unique_ptr<ScreenshotManager::WebPanel::Bridge> webBridge;
 
@@ -482,6 +484,7 @@ namespace
 
         ctx->engine.SetHostApi(host);
         ctx->engine.InitializeWorker();
+        ctx->autoTools.Configure(host, &ctx->mainThread, &ctx->log, &ctx->engine, &ctx->configStore);
 
         // Register screenshotmanager.capture/v1
         ctx->captureService.abiVersion = GAKU_SCREENSHOT_VERSION;
@@ -611,6 +614,7 @@ namespace
         ctx->runtimeNotified.store(true, std::memory_order_release);
         void* gameAssembly = ctx->runtime.getGameAssembly ? ctx->runtime.getGameAssembly() : nullptr;
         ctx->engine.OnRuntimeReady(gameAssembly);
+        ctx->autoTools.OnRuntimeReady();
     }
 
     void OnTick(void* pluginState, float /*deltaTime*/)
@@ -626,12 +630,14 @@ namespace
             }
         }
         ctx->engine.OnTick();
+        ctx->autoTools.OnTick();
     }
 
     void Shutdown(void* pluginState)
     {
         auto* ctx = static_cast<PluginContext*>(pluginState);
         if (!ctx) return;
+        ctx->autoTools.Shutdown();
         if (ctx->hotkeyRegistered && ctx->hotkeys.unregisterHotkey)
         {
             ctx->hotkeys.unregisterHotkey(ctx->hotkeys.context, kTakeScreenshotActionId);
