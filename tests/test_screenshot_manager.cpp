@@ -2160,6 +2160,37 @@ namespace
                 "captureBgr24 converted pixel (7,3) BGRA8 to packed BGR24");
         }
 
+        // 5b. Timed-out captureBgr24 from background thread cancels its queued main-thread arm task before it runs
+        {
+            std::vector<uint8_t> bgrOut(W * H * 3u, 0);
+            uint32_t outW = 0, outH = 0;
+            uint64_t outFrame = 0;
+            size_t reqBytes = 0;
+            char errBuf[256]{};
+            GakuStatus timeoutSt = GAKU_E_INTERNAL;
+            std::thread stalledCaller([&]() {
+                // Do NOT drain mtQueue while calling captureBgr24 -> hits 400ms RunOnMainThread timeout
+                timeoutSt = fakeReg.captureBgr24(fakeReg.providerUserData, W, H,
+                    &outW, &outH, &outFrame, bgrOut.data(), bgrOut.size(), &reqBytes, errBuf, sizeof(errBuf));
+            });
+            stalledCaller.join();
+            Check(timeoutSt == GAKU_E_UNAVAILABLE &&
+                  std::string(errBuf).find("cancelled") != std::string::npos,
+                "captureBgr24 reports cancelled main-thread timeout when queue is stalled");
+
+            // Now drain the stale task -> it must be a no-op and leave PresentCapture unarmed
+            mtQueue.Drain();
+            uint64_t readyTok = 99;
+            std::vector<uint8_t> checkRgba(W * H * 4u, 0);
+            GakuScreenshotFrameInfoV1 checkInfo{};
+            checkInfo.abiVersion = GAKU_SCREENSHOT_VERSION;
+            checkInfo.structSize = sizeof(checkInfo);
+            char consumeErr[128]{};
+            Check(engine.ConsumePresentCapture(&readyTok, checkRgba.data(), checkRgba.size(),
+                    &checkInfo, consumeErr, sizeof(consumeErr)) == GAKU_OK && readyTok == 0u,
+                "Stale drained ArmPresentCapture task was cancelled and did not arm PresentCapture");
+        }
+
         // 6. Clean unregister in Shutdown()
         adapter.Shutdown();
         Check(!adapter.IsConnected(), "Shutdown clears adapter connected state");

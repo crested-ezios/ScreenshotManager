@@ -37,11 +37,20 @@ namespace ScreenshotManager
 {
     namespace Detail
     {
+        enum class AutoToolsTaskPhase : int
+        {
+            Pending = 0,
+            Running = 1,
+            Cancelled = 2,
+            Done = 3,
+        };
+
         struct AutoToolsMainThreadTaskState
         {
             std::mutex mutex;
             std::condition_variable cv;
             bool done{false};
+            std::atomic<int> phase{static_cast<int>(AutoToolsTaskPhase::Pending)};
             std::function<void()> fn;
         };
 
@@ -53,13 +62,28 @@ namespace ScreenshotManager
             delete holder;
             if (!state) return;
 
+            int expected = static_cast<int>(AutoToolsTaskPhase::Pending);
+            if (!state->phase.compare_exchange_strong(
+                    expected, static_cast<int>(AutoToolsTaskPhase::Running), std::memory_order_acq_rel))
+            {
+                {
+                    std::lock_guard<std::mutex> lock(state->mutex);
+                    state->fn = nullptr;
+                    state->done = true;
+                }
+                state->cv.notify_all();
+                return;
+            }
+
             if (state->fn)
             {
                 try { state->fn(); }
                 catch (...) {}
             }
+            state->phase.store(static_cast<int>(AutoToolsTaskPhase::Done), std::memory_order_release);
             {
                 std::lock_guard<std::mutex> lock(state->mutex);
+                state->fn = nullptr;
                 state->done = true;
             }
             state->cv.notify_all();
@@ -351,22 +375,47 @@ namespace ScreenshotManager
             std::lock_guard<std::mutex> presentLock(presentMutex_);
             const uint64_t token = nextPresentToken_.fetch_add(1, std::memory_order_relaxed);
 
-            GakuStatus armStatus = GAKU_E_UNAVAILABLE;
+            struct ArmCtx
+            {
+                ScreenshotEngine* engine{nullptr};
+                const std::atomic<bool>* shuttingDown{nullptr};
+                uint64_t token{0};
+                uint32_t targetW{0};
+                uint32_t targetH{0};
+                GakuStatus armStatus{GAKU_E_UNAVAILABLE};
+            };
+            auto armCtx = std::make_shared<ArmCtx>();
+            armCtx->engine = engine_;
+            armCtx->shuttingDown = &shuttingDown_;
+            armCtx->token = token;
+            armCtx->targetW = targetW;
+            armCtx->targetH = targetH;
+
             std::string mtErr;
-            const bool ran = RunOnMainThread(400u, [&]() {
-                if (shuttingDown_.load(std::memory_order_acquire))
+            bool timedOutWhileRunning = false;
+            const bool ran = RunOnMainThread(400u, [armCtx]() {
+                if (armCtx->shuttingDown && armCtx->shuttingDown->load(std::memory_order_acquire))
                 {
-                    armStatus = GAKU_E_SHUTTING_DOWN;
+                    armCtx->armStatus = GAKU_E_SHUTTING_DOWN;
                     return;
                 }
-                armStatus = engine_->ArmPresentCapture(token, targetW, targetH, GAKU_PIXEL_BGRA8_SRGB_TOPDOWN);
-            }, mtErr);
+                if (!armCtx->engine)
+                {
+                    armCtx->armStatus = GAKU_E_UNAVAILABLE;
+                    return;
+                }
+                armCtx->armStatus = armCtx->engine->ArmPresentCapture(
+                    armCtx->token, armCtx->targetW, armCtx->targetH, GAKU_PIXEL_BGRA8_SRGB_TOPDOWN);
+            }, mtErr, &timedOutWhileRunning);
 
             if (!ran)
             {
+                if (timedOutWhileRunning && engine_)
+                    engine_->CancelPresentCapture();
                 setErr(mtErr);
                 return GAKU_E_UNAVAILABLE;
             }
+            const GakuStatus armStatus = armCtx->armStatus;
             if (armStatus != GAKU_OK)
             {
                 setErr("armPresentCapture failed with status=" + std::to_string(armStatus));
@@ -539,9 +588,11 @@ namespace ScreenshotManager
         }
 
         template <class Fn>
-        bool RunOnMainThread(uint32_t timeoutMs, Fn&& fn, std::string& outError) const
+        bool RunOnMainThread(uint32_t timeoutMs, Fn&& fn, std::string& outError,
+                             bool* outTimedOutWhileRunning = nullptr) const
         {
             outError.clear();
+            if (outTimedOutWhileRunning) *outTimedOutWhileRunning = false;
             if (shuttingDown_.load(std::memory_order_acquire))
             {
                 outError = "ScreenshotManager is shutting down";
@@ -569,6 +620,7 @@ namespace ScreenshotManager
             if (st != GAKU_OK)
             {
                 delete holder;
+                state->fn = nullptr;
                 outError = "main-thread enqueue failed with status=" + std::to_string(st);
                 return false;
             }
@@ -577,14 +629,28 @@ namespace ScreenshotManager
             std::unique_lock<std::mutex> lock(state->mutex);
             while (!state->done)
             {
-                if (shuttingDown_.load(std::memory_order_acquire))
+                const bool stopping = shuttingDown_.load(std::memory_order_acquire);
+                const bool timedOut = std::chrono::steady_clock::now() >= deadline;
+                if (stopping || timedOut)
                 {
-                    outError = "ScreenshotManager is shutting down";
-                    return false;
-                }
-                if (std::chrono::steady_clock::now() >= deadline)
-                {
-                    outError = "Timed out waiting for Unity main thread";
+                    int expected = static_cast<int>(Detail::AutoToolsTaskPhase::Pending);
+                    if (state->phase.compare_exchange_strong(
+                            expected, static_cast<int>(Detail::AutoToolsTaskPhase::Cancelled),
+                            std::memory_order_acq_rel))
+                    {
+                        outError = stopping
+                            ? "ScreenshotManager is shutting down (cancelled before execution)"
+                            : "Timed out waiting for Unity main thread (cancelled before execution)";
+                        return false;
+                    }
+                    if (expected == static_cast<int>(Detail::AutoToolsTaskPhase::Done))
+                    {
+                        break;
+                    }
+                    if (outTimedOutWhileRunning) *outTimedOutWhileRunning = true;
+                    outError = stopping
+                        ? "ScreenshotManager is shutting down while task is already running"
+                        : "Timed out while task is already running on Unity main thread";
                     return false;
                 }
                 state->cv.wait_for(lock, std::chrono::milliseconds(20));
