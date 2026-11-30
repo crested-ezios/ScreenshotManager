@@ -3,9 +3,9 @@
 # NOTE: Keep this script ASCII-only (Windows PowerShell 5.1 ANSI parsing).
 #
 # tools/check_contract_headers.ps1 -- verify SHA256 parity of vendored
-# GakuLoader and GakuMotion contract headers against sibling checkouts.
+# GakuLoader-API, GakuMotion, and GakuAutoTools contract headers against sibling checkouts.
 #
-#   GakuLoader (..\..\GakuLoader\dev\include\):
+#   GakuLoader (..\..\GakuLoader-API\include\, fallback ..\..\GakuLoader\main|dev\include\):
 #     include\GakuPlugin.h
 #     include\GakuPluginMetadata.h
 #     include\GakuPaths.h
@@ -37,9 +37,19 @@ if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
 $RepoRoot = [IO.Path]::GetFullPath($RepoRoot)
 
 if ([string]::IsNullOrWhiteSpace($LoaderIncludeRoot)) {
-    $mainLoader = [IO.Path]::GetFullPath((Join-Path $RepoRoot '..\..\GakuLoader\main\include'))
-    $devLoader = [IO.Path]::GetFullPath((Join-Path $RepoRoot '..\..\GakuLoader\dev\include'))
-    $LoaderIncludeRoot = if (Test-Path -LiteralPath $mainLoader -PathType Container) { $mainLoader } else { $devLoader }
+    $loaderCandidates = @(
+        '..\..\GakuLoader-API\include',
+        '..\..\GakuLoader\main\include',
+        '..\..\GakuLoader\dev\include'
+    )
+    $LoaderIncludeRoot = [IO.Path]::GetFullPath((Join-Path $RepoRoot $loaderCandidates[0]))
+    foreach ($candidate in $loaderCandidates) {
+        $resolved = [IO.Path]::GetFullPath((Join-Path $RepoRoot $candidate))
+        if (Test-Path -LiteralPath $resolved -PathType Container) {
+            $LoaderIncludeRoot = $resolved
+            break
+        }
+    }
 }
 if ([string]::IsNullOrWhiteSpace($MotionIncludeRoot)) {
     $MotionIncludeRoot = [IO.Path]::GetFullPath((Join-Path $RepoRoot '..\..\GakuMotion\dev\include'))
