@@ -1,23 +1,23 @@
-﻿# ScreenshotManager
+# ScreenshotManager
 
-## Repository & Branch Model
+## 仓库与分支模型
 
-- Single-branch `main` repository (`git-work/ScreenshotManager/main`).
-- Make local Git checkpoints on `main` after validating requested changes; do not push to remote repositories unless explicitly authorized.
+- 单分支 `main` 仓库（`git-work/ScreenshotManager/main`）。
+- 在验证所请求的改动后，于 `main` 上创建本地 Git 检查点；除非获得明确授权，否则不要推送到远程仓库。
 
-## Build & Verification
+## 构建与验证
 
-- Use `build.ps1` (`-Target Runtime|Frontend|Tests|All`) for local MSVC/MSBuild builds (`ScreenshotManager.vcxproj`), frontend staging, and native tests.
-- Use `tests/run_tests.ps1` for offline C++ verification (`test_screenshot_manager.cpp`, also invokes `tools/check_contract_headers.ps1`).
-- Run `powershell -NoProfile -ExecutionPolicy Bypass -File tools\check_contract_headers.ps1` to verify SHA256 parity of vendored headers against sibling `GakuLoader-API`/`GakuLoader`, `GakuMotion`, and `GakuAutoTools` checkouts.
-- For `frontend/` changes, run `npm run typecheck`, `npm test`, and `powershell -NoProfile -ExecutionPolicy Bypass -File frontend\build.ps1` (keep `base: './'` in `vite.config.ts` for offline `ScreenshotManager.UI` virtual-host assets).
+- 使用 `build.ps1`（`-Target Runtime|Frontend|Tests|All`）执行本地 MSVC/MSBuild 构建（`ScreenshotManager.vcxproj`）、前端产物暂存（frontend staging）及原生测试。
+- 使用 `tests/run_tests.ps1` 进行离线 C++ 验证（`test_screenshot_manager.cpp`，同时会调用 `tools/check_contract_headers.ps1`）。
+- 运行 `powershell -NoProfile -ExecutionPolicy Bypass -File tools\check_contract_headers.ps1`，以校验内置（vendored）头文件与同级 `GakuLoader-API`/`GakuLoader`、`GakuMotion` 及 `GakuAutoTools` 检出目录的 SHA256 一致性。
+- 涉及 `frontend/` 改动时，需运行 `npm run typecheck`、`npm test` 以及 `powershell -NoProfile -ExecutionPolicy Bypass -File frontend\build.ps1`（在 `vite.config.ts` 中保持 `base: './'`，以支持离线的 `ScreenshotManager.UI` 虚拟主机资源加载）。
 
-## Contract & ABI Stability
+## 契约与 ABI 稳定性
 
-- Preserve C ABI and schema stability for `screenshotmanager.capture/v1` (`include/GakuScreenshot.h`) and `gakuautotools.registry/v1` (`include/GakuAutoToolsRegistry.h`).
+- 保持 `screenshotmanager.capture/v1`（`include/GakuScreenshot.h`）与 `gakuautotools.registry/v1`（`include/GakuAutoToolsRegistry.h`）的 C ABI 与数据结构（schema）稳定性。
 
-## Hygiene & Boundaries
+## 工程卫生与边界约束
 
-- Keep all `.ps1` scripts strictly ASCII-only (Windows PowerShell 5.1 ANSI parsing).
-- Store local handoff/planning notes under `DevAgents/handoffs/` (gitignored via `DevAgents/`).
-- Do not deploy to any game directory or push to remote repositories unless authorized.
+- 所有 `.ps1` 脚本必须严格保持纯 ASCII 编码（兼容 Windows PowerShell 5.1 ANSI 解析）。
+- 将本地交接与规划文档存放在 `DevAgents/handoffs/` 下（已通过 `DevAgents/` 在 Git 中忽略）。
+- 除非获得授权，否则不要部署到任何游戏目录或推送到远程仓库。
