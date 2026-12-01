@@ -13,6 +13,7 @@
 #     include\GakuWebPanel.h
 #
 #   GakuMotion (..\..\GakuMotion\dev\include\):
+#     include\GakuMotionClock.h
 #     include\GakuMotionStageState.h
 #
 #   GakuAutoTools (..\..\GakuAutoTools\include\):
@@ -79,6 +80,7 @@ $groups = @(
         Label = 'GakuMotion'
         Root = $MotionIncludeRoot
         Headers = @(
+            'GakuMotionClock.h',
             'GakuMotionStageState.h'
         )
     },

@@ -5,7 +5,6 @@ This repository includes or interacts with the following third-party software an
 - **GakuLoader Plugin SDK** (MIT License) — `include/GakuPlugin.h`, `include/GakuPluginMetadata.h`, `include/GakuPaths.h`, `include/GakuPaths.hpp`, `include/GakuWebPanel.h`
 - **GakuMotion Interop Contract** (MIT License) — `include/GakuMotionClock.h`, `include/GakuMotionStageState.h`, `src/GkJsonLite.hpp`
 - **GakuAutoTools Registry Contract** (MIT License) — `include/GakuAutoToolsRegistry.h`
-- **Sibling Plugin Contract Headers (vendored, currently unused by `ScreenshotManager`)** (MIT License) — `include/GakuAudio.h` (GakuAudio Service Contract)
 - **Windows Imaging Component (WIC) & Direct3D 11** (Microsoft Windows SDK system libraries: `windowscodecs.lib`, `ole32.lib`, `shell32.lib`, `user32.lib`)
 - **Frontend UI Packages** (`frontend/package.json`, `frontend/package-lock.json`):
   - React / ReactDOM (MIT License)
