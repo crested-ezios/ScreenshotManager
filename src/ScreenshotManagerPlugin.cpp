@@ -682,7 +682,6 @@ extern "C" GAKU_PLUGIN_EXPORT GakuStatus GakuPlugin_QueryMetadata(
     if (!output) return GAKU_E_INVALID_ARGUMENT;
     if (outputSize < sizeof(GakuPluginMetadataV1)) return GAKU_E_SIZE;
 
-    static const char* const kMaintainers[] = {"crested-ezios"};
     static const GakuPluginLocalizedTextV1 kLocalizedSummaries[] = {
         {"en", "Multi-resolution offscreen screenshot capture and ACES green-screen matte plugin for GakuLoader."},
         {"zh-Hans", "适用于 GakuLoader 的多分辨率离屏截图与 ACES 绿幕抠像插件。"},
@@ -696,10 +695,10 @@ extern "C" GAKU_PLUGIN_EXPORT GakuStatus GakuPlugin_QueryMetadata(
     const GakuPluginMetadataV1 metadata{
         GAKU_METADATA_ABI_VERSION,
         sizeof(GakuPluginMetadataV1),
-        "ScreenshotManager Contributors",
-        static_cast<uint32_t>(std::size(kMaintainers)),
+        "crested-ezios",
         0u,
-        kMaintainers,
+        0u,
+        nullptr,
         "",
         "stable",
         "Multi-resolution offscreen screenshot capture and ACES green-screen matte plugin for GakuLoader.",

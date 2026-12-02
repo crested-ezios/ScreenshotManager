@@ -1326,9 +1326,8 @@ namespace
             Check(meta.abiVersion == GAKU_METADATA_ABI_VERSION &&
                 meta.structSize == sizeof(GakuPluginMetadataV1),
                 "Metadata ABI version and structSize match");
-            Check(meta.originalAuthor && std::string(meta.originalAuthor) == "ScreenshotManager Contributors" &&
-                meta.maintainerCount == 1u && meta.maintainers && meta.maintainers[0] &&
-                std::string(meta.maintainers[0]) == "crested-ezios" &&
+            Check(meta.originalAuthor && std::string(meta.originalAuthor) == "crested-ezios" &&
+                meta.maintainerCount == 0u && meta.maintainers == nullptr &&
                 meta.subVersion && std::string(meta.subVersion).empty() &&
                 meta.releaseChannel && std::string(meta.releaseChannel) == "stable",
                 "Metadata author, maintainers, subVersion, and releaseChannel match");

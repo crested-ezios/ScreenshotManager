@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '@/App'
 import { getScreenshotBridge, ScreenshotMockBridgeClient, setScreenshotBridge } from '@/bridge'
+import { cn } from '@/lib/utils'
 import { screenshotStore } from '@/store'
 
 let bridge: ScreenshotMockBridgeClient
@@ -125,5 +126,26 @@ describe('ScreenshotManager UI', () => {
       expect(document.documentElement.dataset.theme).toBe('paper')
       expect(document.documentElement.style.zoom).toBe('1.25')
     })
+  })
+
+  it('preserves foreground text colors when merging custom text-gaku-* font-size tokens', () => {
+    const merged = cn('bg-primary text-primary-foreground', 'text-gaku-base').split(/\s+/)
+    expect(merged).toContain('bg-primary')
+    expect(merged).toContain('text-primary-foreground')
+    expect(merged).toContain('text-gaku-base')
+
+    const overriddenSize = cn('text-gaku-base text-primary-foreground', 'text-gaku-sm').split(/\s+/)
+    expect(overriddenSize).toContain('text-primary-foreground')
+    expect(overriddenSize).toContain('text-gaku-sm')
+    expect(overriddenSize).not.toContain('text-gaku-base')
+
+    render(<App />)
+    const captureBtn = screen.getByTestId('capture-now-button')
+    expect(captureBtn.className.split(/\s+/)).toContain('text-primary-foreground')
+    expect(captureBtn.className.split(/\s+/)).toContain('text-gaku-base')
+
+    const selectedPresetBtn = screen.getByTestId('preset-4k')
+    expect(selectedPresetBtn.className.split(/\s+/)).toContain('text-primary-foreground')
+    expect(selectedPresetBtn.className.split(/\s+/)).toContain('text-gaku-sm')
   })
 })

@@ -12,9 +12,9 @@
     "ja": "GakuLoader 向けのマルチ解像度オフスクリーン撮影および ACES グリーンスクリーン透過プラグイン。"
   },
   "authors": [
-    "ScreenshotManager Contributors",
     "crested-ezios"
   ],
+  "maintainers": [],
   "license": "MIT",
   "categories": [
     "capture",
