@@ -1,0 +1,57 @@
+{
+  "schema": "gakuloader-plugin/1",
+  "id": "screenshotmanager",
+  "kind": "plugin",
+  "systemPlugin": false,
+  "name": "ScreenshotManager",
+  "summary": "Multi-resolution offscreen screenshot capture and ACES green-screen matte plugin for GakuLoader.",
+  "localizedSummaries": {
+    "en": "Multi-resolution offscreen screenshot capture and ACES green-screen matte plugin for GakuLoader.",
+    "zh-Hans": "适用于 GakuLoader 的多分辨率离屏截图与 ACES 绿幕抠像插件。",
+    "zh-Hant": "適用於 GakuLoader 的多解析度離屏截圖與 ACES 綠幕去背外掛。",
+    "ja": "GakuLoader 向けのマルチ解像度オフスクリーン撮影および ACES グリーンスクリーン透過プラグイン。"
+  },
+  "authors": [
+    "ScreenshotManager Contributors",
+    "crested-ezios"
+  ],
+  "license": "MIT",
+  "categories": [
+    "capture",
+    "screenshot"
+  ],
+  "tags": [
+    "screenshot",
+    "4k",
+    "greenscreen",
+    "alpha"
+  ],
+  "links": {
+    "repository": "https://github.com/crested-ezios/ScreenshotManager",
+    "issues": "https://github.com/crested-ezios/ScreenshotManager/issues",
+    "homepage": "https://github.com/crested-ezios/ScreenshotManager"
+  },
+  "compatibility": {
+    "minLoaderVersion": ">=1.1.0",
+    "abiVersion": 1
+  },
+  "dependencies": [
+    {
+      "id": "gakumotion",
+      "versionRange": ">=0.1.1",
+      "kind": "optional"
+    }
+  ],
+  "conflicts": [],
+  "release": {
+    "provider": "github-releases",
+    "assetPattern": "ScreenshotManager-*-win-x64.zip",
+    "prereleaseAssetPattern": "ScreenshotManager-*-win-x64.zip"
+  },
+  "install": {
+    "layout": "plugins-root",
+    "entryDll": "ScreenshotManager.dll",
+    "auxiliaryDlls": [],
+    "preservePaths": []
+  }
+}
