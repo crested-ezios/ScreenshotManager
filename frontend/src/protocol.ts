@@ -1,5 +1,6 @@
 import type { RequestOptions } from '@/bridge/protocol'
 
+export type UiLanguage = 'zh-CN' | 'zh-TW' | 'en' | 'ja'
 export type ImageFormat = 'png' | 'jpeg'
 export type AlphaMode = 'auto_greenscreen' | 'force_transparent' | 'opaque'
 
@@ -20,34 +21,18 @@ export interface ResolutionPreset {
 }
 
 export const RESOLUTION_PRESETS: readonly ResolutionPreset[] = [
-  { id: 'native', label: '窗口原生', width: 0, height: 0 },
+  { id: 'native', label: 'Window native', width: 0, height: 0 },
   { id: '1080p', label: '1080p 1920×1080', width: 1920, height: 1080 },
   { id: '2k', label: '2K 2560×1440', width: 2560, height: 1440 },
   { id: '4k', label: '4K 3840×2160', width: 3840, height: 2160 },
-  { id: 'portrait_1080p', label: '竖屏 1080p', width: 1080, height: 1920 },
-  { id: 'portrait_4k', label: '竖屏 4K', width: 2160, height: 3840 },
+  { id: 'portrait_1080p', label: 'Portrait 1080p', width: 1080, height: 1920 },
+  { id: 'portrait_4k', label: 'Portrait 4K', width: 2160, height: 3840 },
 ]
 
-export const ALPHA_MODE_OPTIONS: ReadonlyArray<{
-  value: AlphaMode
-  label: string
-  description: string
-}> = [
-  {
-    value: 'auto_greenscreen',
-    label: '绿幕自动透明 RGBA',
-    description: '检测到 GakuMotion 绿幕开启时自动执行双通道抠像输出透明通道',
-  },
-  {
-    value: 'force_transparent',
-    label: '强制透明 RGBA',
-    description: '始终执行黑白双通道差值抠像，保留发丝与半透明光效 Alpha',
-  },
-  {
-    value: 'opaque',
-    label: '不透明 RGB',
-    description: '单次离屏渲染，输出不透明图像（性能最高）',
-  },
+export const ALPHA_MODE_VALUES: readonly AlphaMode[] = [
+  'auto_greenscreen',
+  'force_transparent',
+  'opaque',
 ]
 
 export const MAX_CAPTURE_DIMENSION = 7680
@@ -91,6 +76,7 @@ export interface RecentCapture {
 export interface ScreenshotAppearance {
   theme: number
   uiScale: number
+  language?: UiLanguage
 }
 
 export interface ScreenshotSnapshot {
@@ -98,6 +84,7 @@ export interface ScreenshotSnapshot {
   capabilities: ScreenshotCapabilities
   captureStatus: CaptureStatus
   recentCaptures: RecentCapture[]
+  language?: UiLanguage
   appearance: ScreenshotAppearance
 }
 
@@ -165,6 +152,7 @@ export type ScreenshotEvents = {
   'capture.completed': CaptureCompletedEvent
   'folder.browsed': FolderBrowsedEvent
   'appearance.changed': ScreenshotAppearance
+  'language.changed': { language: UiLanguage }
   'bridge.closed': { reason: string }
 }
 

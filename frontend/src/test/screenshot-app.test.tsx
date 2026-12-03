@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '@/App'
@@ -26,10 +26,11 @@ afterEach(() => {
 describe('ScreenshotManager UI', () => {
   it('renders resolution presets, live green screen badge, and recent captures', () => {
     render(<App />)
-    expect(screen.getByTestId('runtime-status-badge')).toHaveTextContent('渲染管线就绪')
-    expect(screen.getByTestId('greenscreen-badge')).toHaveTextContent('GakuMotion 绿幕已激活')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('截图')
+    expect(screen.getByTestId('runtime-status-badge')).toHaveTextContent('就绪')
+    expect(screen.getByTestId('greenscreen-badge')).toHaveTextContent('绿幕已开启')
     expect(screen.getByTestId('active-resolution-badge')).toHaveTextContent('3840×2160')
-    expect(screen.getByTestId('effective-alpha-badge')).toHaveTextContent('当前输出: 透明 RGBA')
+    expect(screen.getByTestId('effective-alpha-badge')).toHaveTextContent('透明 RGBA')
     expect(screen.getByTestId('recent-captures-list')).toHaveTextContent('Gakumas_20261118_201500_000.png')
   })
 
@@ -45,8 +46,8 @@ describe('ScreenshotManager UI', () => {
     await waitFor(() => expect(screen.getByTestId('active-resolution-badge')).toHaveTextContent('窗口原生 (1920×1080)'))
 
     await user.click(screen.getByTestId('preset-custom'))
-    const wInput = screen.getByLabelText('自定义宽度')
-    const hInput = screen.getByLabelText('自定义高度')
+    const wInput = screen.getByLabelText('宽度')
+    const hInput = screen.getByLabelText('高度')
     await user.clear(wInput)
     await user.type(wInput, '1600')
     await user.clear(hInput)
@@ -59,22 +60,22 @@ describe('ScreenshotManager UI', () => {
 
   it('reflects live GakuMotion green screen changes and alpha mode selection', async () => {
     render(<App />)
-    expect(screen.getByTestId('effective-alpha-badge')).toHaveTextContent('当前输出: 透明 RGBA')
+    expect(screen.getByTestId('effective-alpha-badge')).toHaveTextContent('透明 RGBA')
 
     bridge.setGreenScreen(false)
     await waitFor(() => {
-      expect(screen.getByTestId('greenscreen-badge')).toHaveTextContent('GakuMotion 绿幕未开启')
-      expect(screen.getByTestId('effective-alpha-badge')).toHaveTextContent('当前输出: 不透明 RGB')
+      expect(screen.getByTestId('greenscreen-badge')).toHaveTextContent('绿幕未开启')
+      expect(screen.getByTestId('effective-alpha-badge')).toHaveTextContent('不透明 RGB')
     })
 
     await screenshotStore.setAlphaMode('force_transparent')
     await waitFor(() => {
-      expect(screen.getByTestId('effective-alpha-badge')).toHaveTextContent('当前输出: 透明 RGBA')
+      expect(screen.getByTestId('effective-alpha-badge')).toHaveTextContent('透明 RGBA')
     })
 
     await screenshotStore.setImageFormat('jpeg')
     await waitFor(() => {
-      expect(screen.getByTestId('effective-alpha-badge')).toHaveTextContent('当前输出: 不透明 RGB')
+      expect(screen.getByTestId('effective-alpha-badge')).toHaveTextContent('不透明 RGB')
     })
   })
 
@@ -96,7 +97,7 @@ describe('ScreenshotManager UI', () => {
 
     await user.click(screen.getByTestId('browse-folder-button'))
     await waitFor(() => {
-      expect(screen.getByLabelText('截图输出目录')).toHaveValue('D:\\Captures\\Gakumas')
+      expect(screen.getByLabelText('截图保存目录')).toHaveValue('D:\\Captures\\Gakumas')
     })
 
     await user.click(screen.getByTestId('open-folder-button'))
@@ -113,19 +114,60 @@ describe('ScreenshotManager UI', () => {
     render(<App />)
 
     await user.click(screen.getByTestId('preset-custom'))
-    const wInput = screen.getByLabelText('自定义宽度')
+    const wInput = screen.getByLabelText('宽度')
     await user.clear(wInput)
     await user.type(wInput, '9999')
     await user.click(screen.getByTestId('apply-custom-resolution'))
     await waitFor(() => {
-      expect(screen.getByTestId('action-notice')).toHaveTextContent('自定义分辨率必须在')
+      expect(screen.getByTestId('action-notice')).toHaveTextContent('分辨率设置失败')
     })
 
     bridge.setAppearance(2, 1.25)
     await waitFor(() => {
       expect(document.documentElement.dataset.theme).toBe('paper')
+      expect(document.documentElement.dataset.gakuTheme).toBe('paper')
       expect(document.documentElement.style.zoom).toBe('1.25')
     })
+  })
+
+  it('syncs 4 host languages via language.changed and updates documentElement.lang', async () => {
+    render(<App />)
+    expect(document.documentElement.lang).toBe('zh-CN')
+
+    act(() => {
+      bridge.setLanguage('en')
+    })
+    await waitFor(() => {
+      expect(document.documentElement.lang).toBe('en')
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Screenshot')
+      expect(screen.getByTestId('runtime-status-badge')).toHaveTextContent('Ready')
+    })
+
+    act(() => {
+      bridge.setLanguage('zh-TW')
+    })
+    await waitFor(() => {
+      expect(document.documentElement.lang).toBe('zh-TW')
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('截圖')
+    })
+
+    act(() => {
+      bridge.setLanguage('ja')
+    })
+    await waitFor(() => {
+      expect(document.documentElement.lang).toBe('ja')
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('スクリーンショット')
+    })
+  })
+
+  it('shows concise empty state when there are no recent captures', async () => {
+    const emptyBridge = new ScreenshotMockBridgeClient({ recentCaptures: [] })
+    setScreenshotBridge(emptyBridge)
+    screenshotStore.reset()
+    await screenshotStore.start()
+    render(<App />)
+    expect(screen.getByTestId('recent-captures-empty')).toHaveTextContent('暂无截图记录')
+    emptyBridge.close()
   })
 
   it('preserves foreground text colors when merging custom text-gaku-* font-size tokens', () => {

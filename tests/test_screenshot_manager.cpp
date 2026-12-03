@@ -1188,6 +1188,10 @@ namespace
         hooks.appearance = []() {
             return ScreenshotManager::WebPanel::AppearanceInfo{3, 1.0f};
         };
+        std::string hostLang = "en";
+        hooks.language = [&hostLang]() {
+            return hostLang;
+        };
 
         ScreenshotManager::WebPanel::Bridge bridge(engine, cfgStore, hooks);
         std::vector<std::string> events;
@@ -1263,6 +1267,22 @@ namespace
         const auto stateAfter = req("state.get");
         Check(stateAfter.StringPath("result.config.outputDir", "").find("CustomShots") != std::string::npos,
             "state.get reflects updated outputDir");
+        Check(stateAfter.StringPath("result.language", "") == "en" &&
+            stateAfter.StringPath("result.appearance.language", "") == "en",
+            "state.get exposes host language");
+
+        hostLang = "ja";
+        bridge.OnUiTick();
+        bool sawLangChangedEn = false;
+        bool sawLangChangedJa = false;
+        for (const auto& ev : events)
+        {
+            if (ev.find("\"language.changed\"") != std::string::npos && ev.find("\"en\"") != std::string::npos)
+                sawLangChangedEn = true;
+            if (ev.find("\"language.changed\"") != std::string::npos && ev.find("\"ja\"") != std::string::npos)
+                sawLangChangedJa = true;
+        }
+        Check(sawLangChangedEn && sawLangChangedJa, "OnUiTick emits language.changed on baseline and change");
 
         bridge.OnShutdown();
         bool sawClosed = false;

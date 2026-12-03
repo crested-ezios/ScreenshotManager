@@ -41,6 +41,7 @@ namespace ScreenshotManager::WebPanel
         std::function<bool(BrowseFolderResult& outResult)> pollBrowseFolder;
         std::function<void()> cancelBrowseFolder;
         std::function<AppearanceInfo()> appearance;
+        std::function<std::string()> language;
         std::string pluginVersion{"0.1.0"};
     };
 
@@ -168,6 +169,7 @@ namespace ScreenshotManager::WebPanel
             baselinePending_ = true;
             lastStateJson_.clear();
             lastAppearanceJson_.clear();
+            lastHostLanguage_.clear();
         }
 
         void Invalidate()
@@ -510,12 +512,26 @@ namespace ScreenshotManager::WebPanel
                 ",\"path\":" + JsonString(res.cancelled ? "" : res.pathUtf8) + "}");
         }
 
+        std::string ResolveHostLanguage() const
+        {
+            if (hooks_.language)
+            {
+                const std::string lang = hooks_.language();
+                if (lang == "en" || lang == "zh-CN" || lang == "zh-TW" || lang == "ja")
+                {
+                    return lang;
+                }
+            }
+            return "zh-CN";
+        }
+
         std::string BuildAppearanceJson() const
         {
             AppearanceInfo info;
             if (hooks_.appearance) info = hooks_.appearance();
             return "{\"theme\":" + std::to_string(info.theme) +
-                ",\"uiScale\":" + JsonNumber(info.uiScale) + "}";
+                ",\"uiScale\":" + JsonNumber(info.uiScale) +
+                ",\"language\":" + JsonString(ResolveHostLanguage()) + "}";
         }
 
         std::string BuildSnapshotJson(std::vector<CaptureCompletionNotice>* outCompletions)
@@ -560,6 +576,7 @@ namespace ScreenshotManager::WebPanel
                 ",\"pendingCount\":" + std::to_string(pendingCount) +
                 ",\"lastError\":" + JsonString(lastError) + "}" +
                 ",\"recentCaptures\":" + recentJson +
+                ",\"language\":" + JsonString(ResolveHostLanguage()) +
                 ",\"appearance\":" + BuildAppearanceJson() + "}";
         }
 
@@ -621,7 +638,14 @@ namespace ScreenshotManager::WebPanel
                 lastAppearanceJson_ = appearanceJson;
                 Emit("appearance.changed", appearanceJson);
             }
-            if (baseline || stateJson != lastStateJson_)
+            const std::string curLang = ResolveHostLanguage();
+            const bool langChanged = (!lastHostLanguage_.empty() && curLang != lastHostLanguage_);
+            if (baseline || langChanged)
+            {
+                lastHostLanguage_ = curLang;
+                Emit("language.changed", "{\"language\":" + JsonString(curLang) + "}");
+            }
+            if (baseline || stateJson != lastStateJson_ || langChanged)
             {
                 lastStateJson_ = stateJson;
                 Emit("state.changed", stateJson);
@@ -645,5 +669,6 @@ namespace ScreenshotManager::WebPanel
 
         std::string lastStateJson_;
         std::string lastAppearanceJson_;
+        std::string lastHostLanguage_;
     };
 } // namespace ScreenshotManager::WebPanel

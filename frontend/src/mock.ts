@@ -10,6 +10,7 @@ import {
   type ScreenshotMethodName,
   type ScreenshotMethods,
   type ScreenshotSnapshot,
+  type UiLanguage,
 } from './protocol'
 
 const SUPPORTED_METHODS: string[] = [
@@ -65,9 +66,11 @@ export class ScreenshotMockBridgeClient implements ScreenshotBridgeClient {
         timestamp: '2026-11-18 20:15:00',
       },
     ],
+    language: 'zh-CN',
     appearance: {
       theme: 0,
       uiScale: 1,
+      language: 'zh-CN',
     },
   }
 
@@ -231,9 +234,20 @@ export class ScreenshotMockBridgeClient implements ScreenshotBridgeClient {
   }
 
   setAppearance(theme: number, uiScale: number): void {
-    const next: ScreenshotAppearance = { theme, uiScale }
+    const next: ScreenshotAppearance = {
+      theme,
+      uiScale,
+      language: this.snapshot.language ?? this.snapshot.appearance.language ?? 'zh-CN',
+    }
     this.snapshot.appearance = next
     this.emit('appearance.changed', next)
+    this.emit('state.changed', structuredClone(this.snapshot))
+  }
+
+  setLanguage(language: UiLanguage): void {
+    this.snapshot.language = language
+    this.snapshot.appearance = { ...this.snapshot.appearance, language }
+    this.emit('language.changed', { language })
     this.emit('state.changed', structuredClone(this.snapshot))
   }
 

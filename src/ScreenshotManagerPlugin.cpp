@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 
+#include "../include/GakuLanguage.h"
 #include "../include/GakuPlugin.h"
 #include "../include/GakuPluginMetadata.h"
 #include "../include/GakuPaths.hpp"
@@ -242,6 +243,8 @@ namespace
         GakuMainThreadService mainThread{};
         GakuHotkeyService hotkeys{};
         GakuAppearanceService appearance{};
+        GakuLanguageServiceV1 languageService{};
+        bool hasLanguageService{false};
         GakuPathsV1 paths{};
         bool hasPaths{false};
 
@@ -446,6 +449,12 @@ namespace
             sizeof(ctx->hotkeys), &ctx->hotkeys);
         host->queryService(host->hostContext, GAKU_SERVICE_APPEARANCE, GAKU_SERVICE_VERSION,
             sizeof(ctx->appearance), &ctx->appearance);
+        if (host->queryService(host->hostContext, GAKU_SERVICE_LANGUAGE, GAKU_LANGUAGE_VERSION,
+                sizeof(ctx->languageService), &ctx->languageService) == GAKU_OK &&
+            ctx->languageService.getLanguage)
+        {
+            ctx->hasLanguageService = true;
+        }
 
         ctx->hasPaths = (GakuPaths::Query(host, ctx->paths) == GAKU_OK);
 
@@ -550,6 +559,26 @@ namespace
                 }
             }
             return info;
+        };
+        webHooks.language = [rawCtx]() -> std::string {
+            if (rawCtx->hasLanguageService && rawCtx->languageService.getLanguage)
+            {
+                GakuUiLanguageV1 data{};
+                data.abiVersion = GAKU_LANGUAGE_VERSION;
+                data.structSize = sizeof(data);
+                if (rawCtx->languageService.getLanguage(sizeof(data), &data) == GAKU_OK)
+                {
+                    switch (data.language)
+                    {
+                    case GAKU_LANGUAGE_ENGLISH: return "en";
+                    case GAKU_LANGUAGE_SIMPLIFIED_CHINESE: return "zh-CN";
+                    case GAKU_LANGUAGE_TRADITIONAL_CHINESE: return "zh-TW";
+                    case GAKU_LANGUAGE_JAPANESE: return "ja";
+                    default: break;
+                    }
+                }
+            }
+            return {};
         };
 
         ctx->webBridge = std::make_unique<ScreenshotManager::WebPanel::Bridge>(

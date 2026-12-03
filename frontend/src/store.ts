@@ -1,6 +1,17 @@
 import { useSyncExternalStore } from 'react'
 import { getScreenshotBridge, setScreenshotBridge } from './bridge'
 import {
+  msgActionFailed,
+  msgCaptureFailed,
+  msgCaptureSaved,
+  msgCaptureSubmitted,
+  msgFolderOpened,
+  msgFolderUpdated,
+  msgInvalidResolution,
+  normalizeUiLanguage,
+  t,
+} from './i18n'
+import {
   MAX_CAPTURE_DIMENSION,
   type AlphaMode,
   type CaptureCompletedEvent,
@@ -13,6 +24,7 @@ import {
   type ScreenshotCapabilities,
   type ScreenshotConfig,
   type ScreenshotSnapshot,
+  type UiLanguage,
 } from './protocol'
 
 export interface StoreState {
@@ -23,6 +35,7 @@ export interface StoreState {
   actionNotice: { kind: 'info' | 'success' | 'error'; text: string } | null
   busyCapture: boolean
   busyBrowse: boolean
+  language: UiLanguage
   config: ScreenshotConfig
   capabilities: ScreenshotCapabilities
   captureStatus: CaptureStatus
@@ -40,6 +53,7 @@ function createInitialState(): StoreState {
     actionNotice: null,
     busyCapture: false,
     busyBrowse: false,
+    language: 'zh-CN',
     config: {
       width: 0,
       height: 0,
@@ -65,6 +79,7 @@ function createInitialState(): StoreState {
     appearance: {
       theme: 0,
       uiScale: 1,
+      language: 'zh-CN',
     },
     supportedMethods: [],
   }
@@ -121,7 +136,7 @@ class ScreenshotStore {
       const snap = await bridge.request('state.get', {})
       this.applySnapshot(snap)
     } catch (err) {
-      this.setError(err instanceof Error ? err.message : String(err))
+      this.setError(msgActionFailed(this.state.language, 'resync', err instanceof Error ? err.message : String(err)))
     }
   }
 
@@ -136,7 +151,9 @@ class ScreenshotStore {
       })
       return true
     } catch (err) {
-      this.setActionError(err instanceof Error ? err.message : String(err))
+      this.setActionError(
+        msgActionFailed(this.state.language, 'config', err instanceof Error ? err.message : String(err)),
+      )
       return false
     }
   }
@@ -154,7 +171,7 @@ class ScreenshotStore {
       width > this.state.capabilities.maxDimension ||
       height > this.state.capabilities.maxDimension
     ) {
-      this.setActionError(`自定义分辨率必须在 1 × 1 至 ${this.state.capabilities.maxDimension} × ${this.state.capabilities.maxDimension} 之间`)
+      this.setActionError(msgInvalidResolution(this.state.language, this.state.capabilities.maxDimension))
       return false
     }
     return this.updateConfig({ width, height })
@@ -184,13 +201,19 @@ class ScreenshotStore {
       const res = await bridge.request('capture.take', {})
       this.setState({
         busyCapture: false,
-        actionNotice: this.state.actionNotice ?? { kind: 'info', text: `已提交截图任务 #${res.ticket}` },
+        actionNotice: this.state.actionNotice ?? {
+          kind: 'info',
+          text: msgCaptureSubmitted(this.state.language, res.ticket),
+        },
       })
       return true
     } catch (err) {
       this.setState({
         busyCapture: false,
-        actionNotice: { kind: 'error', text: err instanceof Error ? err.message : String(err) },
+        actionNotice: {
+          kind: 'error',
+          text: msgActionFailed(this.state.language, 'capture', err instanceof Error ? err.message : String(err)),
+        },
       })
       return false
     }
@@ -202,11 +225,13 @@ class ScreenshotStore {
     try {
       const res = await bridge.request('folder.open', {})
       this.setState({
-        actionNotice: { kind: 'info', text: `已打开保存目录: ${res.path}` },
+        actionNotice: { kind: 'info', text: msgFolderOpened(this.state.language, res.path) },
       })
       return true
     } catch (err) {
-      this.setActionError(err instanceof Error ? err.message : String(err))
+      this.setActionError(
+        msgActionFailed(this.state.language, 'openFolder', err instanceof Error ? err.message : String(err)),
+      )
       return false
     }
   }
@@ -224,13 +249,18 @@ class ScreenshotStore {
         busyBrowse: false,
         config: !res.cancelled && res.path ? { ...this.state.config, outputDir: res.path } : this.state.config,
         actionNotice:
-          !res.cancelled && res.path ? { kind: 'success', text: `保存目录已更新: ${res.path}` } : null,
+          !res.cancelled && res.path
+            ? { kind: 'success', text: msgFolderUpdated(this.state.language, res.path) }
+            : null,
       })
       return true
     } catch (err) {
       this.setState({
         busyBrowse: false,
-        actionNotice: { kind: 'error', text: err instanceof Error ? err.message : String(err) },
+        actionNotice: {
+          kind: 'error',
+          text: msgActionFailed(this.state.language, 'browseFolder', err instanceof Error ? err.message : String(err)),
+        },
       })
       return false
     }
@@ -247,7 +277,7 @@ class ScreenshotStore {
         ready: true,
         connected: false,
         bridgeKind: null,
-        error: 'window.chrome.webview 不可用，请在 GakuLoader 中打开此面板。',
+        error: t(this.state.language, 'bridgeUnavailableHelp'),
       })
       return
     }
@@ -281,18 +311,28 @@ class ScreenshotStore {
         this.applySnapshot(snap)
       }),
       bridge.on('appearance.changed', (appearance) => {
-        this.setState({ appearance })
+        const nextLang = appearance.language ? normalizeUiLanguage(appearance.language) : this.state.language
+        this.setState({ appearance, language: nextLang })
+      }),
+      bridge.on('language.changed', ({ language }) => {
+        const nextLang = normalizeUiLanguage(language)
+        if (this.state.language !== nextLang) {
+          this.setState({
+            language: nextLang,
+            appearance: { ...this.state.appearance, language: nextLang },
+          })
+        }
       }),
       bridge.on('capture.completed', (notice: CaptureCompletedEvent) => {
         this.setState({
           actionNotice: notice.ok
             ? {
                 kind: 'success',
-                text: `截图已保存 (${notice.width}×${notice.height}${notice.hasAlpha ? ' RGBA' : ''}): ${notice.fileName}`,
+                text: msgCaptureSaved(this.state.language, notice.width, notice.height, notice.hasAlpha, notice.fileName),
               }
             : {
                 kind: 'error',
-                text: `截图失败: ${notice.error || '未知错误'}`,
+                text: msgCaptureFailed(this.state.language, notice.error),
               },
         })
       }),
@@ -301,23 +341,25 @@ class ScreenshotStore {
           busyBrowse: false,
           config: !result.cancelled && result.path ? { ...this.state.config, outputDir: result.path } : this.state.config,
           actionNotice: result.error
-            ? { kind: 'error', text: result.error }
+            ? { kind: 'error', text: msgActionFailed(this.state.language, 'browseFolder', result.error) }
             : !result.cancelled && result.path
-              ? { kind: 'success', text: `保存目录已更新: ${result.path}` }
+              ? { kind: 'success', text: msgFolderUpdated(this.state.language, result.path) }
               : null,
         })
       }),
       bridge.on('bridge.closed', () => {
         this.setState({
           connected: false,
-          error: '原生插件会话已断开',
+          error: t(this.state.language, 'bridgeDisconnected'),
         })
       }),
     ]
   }
 
   private applySnapshot(snap: ScreenshotSnapshot): void {
+    const nextLang = normalizeUiLanguage(snap.language ?? snap.appearance?.language ?? this.state.language)
     this.setState({
+      language: nextLang,
       config: snap.config,
       capabilities: snap.capabilities,
       captureStatus: snap.captureStatus,
