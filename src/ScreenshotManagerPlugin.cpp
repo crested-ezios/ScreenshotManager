@@ -520,7 +520,7 @@ namespace
             ctx->assetsDir = (std::filesystem::current_path() / L"ScreenshotManager.UI").wstring();
 
         ScreenshotManager::WebPanel::HostHooks webHooks;
-        webHooks.pluginVersion = "0.1.0";
+        webHooks.pluginVersion = "0.2.0";
         webHooks.assetsDir = [rawCtx]() { return rawCtx->assetsDir; };
         webHooks.openFolder = [](const std::string& dirUtf8, std::string& err) -> bool {
             std::wstring wide;
@@ -695,7 +695,7 @@ extern "C" GAKU_PLUGIN_EXPORT GakuStatus GakuPlugin_Query(
     desc.structSize = sizeof(GakuPluginDescriptor);
     desc.id = "screenshotmanager";
     desc.name = "ScreenshotManager";
-    desc.version = "0.1.0";
+    desc.version = "0.2.0";
     desc.activate = &Activate;
     desc.onRuntimeReady = &OnRuntimeReady;
     desc.onTick = &OnTick;
@@ -709,7 +709,7 @@ extern "C" GAKU_PLUGIN_EXPORT GakuStatus GakuPlugin_QueryMetadata(
 {
     if (requestedAbi != GAKU_METADATA_ABI_VERSION) return GAKU_E_VERSION;
     if (!output) return GAKU_E_INVALID_ARGUMENT;
-    if (outputSize < sizeof(GakuPluginMetadataV1)) return GAKU_E_SIZE;
+    if (outputSize < GAKU_METADATA_V1_BASE_SIZE) return GAKU_E_SIZE;
 
     static const GakuPluginLocalizedTextV1 kLocalizedSummaries[] = {
         {"en", "Multi-resolution offscreen screenshot capture and ACES green-screen matte plugin for GakuLoader."},
@@ -721,31 +721,29 @@ extern "C" GAKU_PLUGIN_EXPORT GakuStatus GakuPlugin_QueryMetadata(
         {"gakumotion", "GakuMotion", ">=0.1.1", GAKU_DEPENDENCY_OPTIONAL, 0u},
     };
 
-    const GakuPluginMetadataV1 metadata{
-        GAKU_METADATA_ABI_VERSION,
-        sizeof(GakuPluginMetadataV1),
-        "crested-ezios",
-        0u,
-        0u,
-        nullptr,
-        "",
-        "stable",
-        "Multi-resolution offscreen screenshot capture and ACES green-screen matte plugin for GakuLoader.",
-        static_cast<uint32_t>(std::size(kLocalizedSummaries)),
-        0u,
-        kLocalizedSummaries,
-        "https://github.com/crested-ezios/ScreenshotManager",
-        "https://github.com/crested-ezios/ScreenshotManager/releases",
-        "https://github.com/crested-ezios/ScreenshotManager/issues",
-        "MIT",
-        "1.1.0",
-        static_cast<uint32_t>(std::size(kDependencies)),
-        0u,
-        kDependencies,
-        0u,
-        0u,
-        nullptr,
-    };
-    *output = metadata;
+    const uint32_t negotiatedSize = (outputSize >= sizeof(GakuPluginMetadataV1))
+        ? static_cast<uint32_t>(sizeof(GakuPluginMetadataV1))
+        : static_cast<uint32_t>(GAKU_METADATA_V1_BASE_SIZE);
+    GakuPluginMetadataV1 metadata{};
+    metadata.abiVersion = GAKU_METADATA_ABI_VERSION;
+    metadata.structSize = negotiatedSize;
+    metadata.originalAuthor = "crested-ezios";
+    metadata.maintainerCount = 0u;
+    metadata.maintainers = nullptr;
+    metadata.subVersion = "";
+    metadata.releaseChannel = "stable";
+    metadata.summary = "Multi-resolution offscreen screenshot capture and ACES green-screen matte plugin for GakuLoader.";
+    metadata.localizedSummaryCount = static_cast<uint32_t>(std::size(kLocalizedSummaries));
+    metadata.localizedSummaries = kLocalizedSummaries;
+    metadata.repositoryUrl = "https://github.com/crested-ezios/ScreenshotManager";
+    metadata.releaseUrl = "https://github.com/crested-ezios/ScreenshotManager/releases";
+    metadata.issuesUrl = "https://github.com/crested-ezios/ScreenshotManager/issues";
+    metadata.license = "MIT";
+    metadata.minLoaderVersion = "1.1.0";
+    metadata.dependencyCount = static_cast<uint32_t>(std::size(kDependencies));
+    metadata.dependencies = kDependencies;
+    metadata.auxiliaryDllCount = 0u;
+    metadata.auxiliaryDlls = nullptr;
+    std::memcpy(output, &metadata, negotiatedSize);
     return GAKU_OK;
 }

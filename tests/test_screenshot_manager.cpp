@@ -1322,8 +1322,8 @@ namespace
         Check(queryFn(GAKU_ABI_VERSION, sizeof(desc), &desc) == GAKU_OK, "GakuPlugin_Query succeeds");
         Check(std::string(desc.id) == "screenshotmanager" &&
             std::string(desc.name) == "ScreenshotManager" &&
-            std::string(desc.version) == "0.1.0",
-            "Plugin descriptor metadata matches screenshotmanager / ScreenshotManager / 0.1.0");
+            std::string(desc.version) == "0.2.0",
+            "Plugin descriptor metadata matches screenshotmanager / ScreenshotManager / 0.2.0");
         Check(desc.activate && desc.onRuntimeReady && desc.onTick && desc.shutdown,
             "Plugin lifecycle callbacks populated");
 
@@ -1339,8 +1339,12 @@ namespace
                 "QueryMetadata rejects null output");
             Check(queryMetaFn(GAKU_METADATA_ABI_VERSION, 4u, &meta) == GAKU_E_SIZE,
                 "QueryMetadata rejects undersized output (4 bytes)");
-            Check(queryMetaFn(GAKU_METADATA_ABI_VERSION, sizeof(meta) - 1u, &meta) == GAKU_E_SIZE,
-                "QueryMetadata rejects undersized output (sizeof - 1)");
+            Check(queryMetaFn(GAKU_METADATA_ABI_VERSION, GAKU_METADATA_V1_BASE_SIZE - 1u, &meta) == GAKU_E_SIZE,
+                "QueryMetadata rejects undersized output (base size - 1)");
+            Check(queryMetaFn(GAKU_METADATA_ABI_VERSION, GAKU_METADATA_V1_BASE_SIZE, &meta) == GAKU_OK &&
+                meta.structSize == GAKU_METADATA_V1_BASE_SIZE,
+                "GakuPlugin_QueryMetadata supports legacy base size");
+            meta = {};
             Check(queryMetaFn(GAKU_METADATA_ABI_VERSION, sizeof(meta), &meta) == GAKU_OK,
                 "GakuPlugin_QueryMetadata succeeds");
             Check(meta.abiVersion == GAKU_METADATA_ABI_VERSION &&

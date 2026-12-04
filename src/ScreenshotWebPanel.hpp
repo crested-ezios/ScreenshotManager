@@ -42,7 +42,7 @@ namespace ScreenshotManager::WebPanel
         std::function<void()> cancelBrowseFolder;
         std::function<AppearanceInfo()> appearance;
         std::function<std::string()> language;
-        std::string pluginVersion{"0.1.0"};
+        std::string pluginVersion{"0.2.0"};
     };
 
     struct CmdResult
