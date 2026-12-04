@@ -1,12 +1,12 @@
 ﻿# ScreenshotManager
 
-Independent GakuLoader v1 native plugin providing multi-resolution offscreen screenshot capture and ACES-calibrated Green Screen alpha extraction.
+Independent GakuLoader v1 native plugin for multi-resolution offscreen screenshots and transparent actor captures.
 
 ## Features
 
 - **Multi-Resolution Offscreen Rendering**: Renders `Camera.main` directly to temporary `RenderTexture` targets from native window size up to 4K (`3840x2160`), portrait 4K (`2160x3840`), and custom dimensions (capped at `7680px`), saving/restoring `targetTexture`, `aspect`, `clearFlags`, `backgroundColor`, and URP `renderScale`.
 - **D3D11 GPU Readback + Fallback**: Reads back pixels via `Texture.GetNativeTexturePtr()` and a pooled `ID3D11Texture2D` staging buffer, with a `Texture2D.ReadPixels` fallback.
-- **ACES-Calibrated Alpha Matte (`src/AlphaMatte.hpp`)**: Dual-pass black/white difference matting that calibrates tonemapped white ceiling delta from background samples and recovers straight unpremultiplied RGB without green/black/white fringes.
+- **Transparent PNG actor capture.** On Direct3D 11, ScreenshotManager pairs the offscreen color with the actor IDs stored by the game's `VLDeferredPass.Execute` (DMM 2026-11-08 dump). The IDs provide binary coverage for visible deferred actor surfaces. Forward-only transparent materials and post-processing outside the silhouette can be absent from this matte. When the attachment is unavailable or yields no usable actor IDs, ScreenshotManager uses ACES-calibrated black/white difference matting. Select `Transparent` to request alpha in any scene or `Auto` to request it in GakuMotion Green Screen mode.
 - **Atomic WIC Image Encoding (`src/WicImageWriter.hpp`)**: Background-threaded PNG (`32bppBGRA` / `24bppBGR`) and JPEG (`24bppBGR` + `ImageQuality`) encoding with atomic temp-file replacement.
 - **Public & Host Services**:
   - `screenshotmanager.capture/v1` (`include/GakuScreenshot.h`) exposing `GakuScreenshotServiceV1`: async ticketed file captures (`requestFileCapture` / `pollCapture` / `releaseTicket`), synchronous `captureFrameImmediate`, and `IDXGISwapChain::Present` backbuffer capture hooks (`armPresentCapture`, `consumePresentCapture`, `cancelPresentCapture`) for opaque full-window consumers (e.g. `VideoExporter`).

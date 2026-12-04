@@ -454,6 +454,38 @@ namespace
         }
     };
 
+    void TestActorMask()
+    {
+        BeginTest("Deferred actor mask");
+        using namespace ScreenshotManager::AlphaMatte;
+        constexpr size_t pitch = 24u; // Two RGBA16F pixels and row padding.
+        uint8_t attachment[pitch * 2]{};
+        auto setId = [&](size_t x, size_t y, uint16_t halfId) {
+            std::memcpy(attachment + y * pitch + x * 8u + 6u, &halfId, sizeof(halfId));
+        };
+        setId(0, 0, 0x5bf8); // 255, the largest environment ID.
+        setId(1, 0, 0x5c00); // 256, the actor bit alone.
+        setId(1, 1, 0x5ffc); // 511, the largest actor ID.
+
+        std::vector<uint8_t> mask;
+        Check(ReadActorMask(2, 2, attachment, pitch, mask), "Read padded deferred attachment");
+        Check(mask == std::vector<uint8_t>{0u, 255u, 0u, 255u}, "Only actor IDs supply coverage");
+
+        const uint8_t color[]{0, 255, 0, 255, 0, 0, 0, 0, 20, 30, 40, 255, 80, 90, 100, 0};
+        uint8_t output[sizeof(color)]{};
+        Check(ApplyActorMask(2, 2, color, mask, output, true, true), "Apply capture orientation to color and mask");
+        Check(output[0] == 80 && output[1] == 90 && output[2] == 100 && output[3] == 255,
+            "Actor RGB survives both flips and the source alpha is ignored");
+        Check(output[7] == 0 && output[8] == 0 && output[11] == 255 && output[13] == 0 && output[15] == 0,
+            "Black actor remains opaque and background RGB is cleared");
+
+        setId(1, 0, 0x5c01); // 256.25, which cannot be a rendering ID.
+        Check(!ReadActorMask(2, 2, attachment, pitch, mask) && mask.empty(), "Reject a fractional ID");
+        setId(1, 0, 0);
+        setId(1, 1, 0);
+        Check(!ReadActorMask(2, 2, attachment, pitch, mask) && mask.empty(), "An empty actor mask requests fallback");
+    }
+
     // ---- Test 1: AlphaMatte ------------------------------------------------
 
     void TestAlphaMatte()
@@ -2230,6 +2262,7 @@ namespace
 
 int main(int argc, char** argv)
 {
+    TestActorMask();
     TestAlphaMatte();
     TestDxgiRowPitchUnpack();
     TestWicImageWriter();
