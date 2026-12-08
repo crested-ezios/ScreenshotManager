@@ -203,7 +203,7 @@ namespace ScreenshotManager
                 kOwnerPluginId,
                 kToolCapture3D,
                 "Capture an offscreen 3D screenshot to disk via ScreenshotManager.",
-                "{\"type\":\"object\",\"properties\":{\"width\":{\"type\":\"integer\",\"minimum\":0},\"height\":{\"type\":\"integer\",\"minimum\":0},\"format\":{\"type\":\"string\",\"enum\":[\"png\",\"jpg\",\"jpeg\"]},\"jpeg_quality\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":100},\"alpha_mode\":{\"type\":\"string\",\"enum\":[\"auto\",\"transparent\",\"opaque\"]},\"path\":{\"type\":\"string\"}},\"additionalProperties\":false}",
+                "{\"type\":\"object\",\"properties\":{\"width\":{\"type\":\"integer\",\"minimum\":0},\"height\":{\"type\":\"integer\",\"minimum\":0},\"format\":{\"type\":\"string\",\"enum\":[\"png\",\"jpg\",\"jpeg\"]},\"jpeg_quality\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":100},\"alpha_mode\":{\"type\":\"string\",\"enum\":[\"auto\",\"transparent\",\"actor_cutout\",\"opaque\"]},\"path\":{\"type\":\"string\"}},\"additionalProperties\":false}",
                 GAKU_AUTOTOOLS_THREAD_ANY,
                 0u,
                 &AutoToolsAdapter::ApiInvokeCapture3D,
@@ -756,9 +756,12 @@ namespace ScreenshotManager
                 }
                 else if (!ParseAlphaModeValue(alphaVal, alphaMode))
                 {
-                    return MakeErrorJson("Invalid alpha_mode; expected auto, transparent, or opaque");
+                    return MakeErrorJson("Invalid alpha_mode; expected auto, transparent, actor_cutout, or opaque");
                 }
             }
+
+            if (alphaMode == kActorCutoutAlphaMode && imageFormat != GAKU_IMAGE_PNG)
+                return MakeErrorJson("Actor cutout requires PNG");
 
             std::string pathUtf8;
             if (const auto* pathVal = args.Find("path"); pathVal && !pathVal->IsNull())
@@ -792,7 +795,7 @@ namespace ScreenshotManager
             }
 
             uint64_t ticket = 0;
-            const GakuStatus reqStatus = engine_->RequestFileCapture(&req, &ticket, fallbackDir);
+            const GakuStatus reqStatus = engine_->RequestConfiguredFileCapture(req, &ticket, fallbackDir);
             if (reqStatus != GAKU_OK || ticket == 0)
                 return MakeErrorJson("requestFileCapture failed with status=" + std::to_string(reqStatus));
 

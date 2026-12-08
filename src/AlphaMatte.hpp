@@ -67,7 +67,9 @@ namespace ScreenshotManager::AlphaMatte
         return true;
     }
 
-    inline bool ReadActorMask(uint32_t width, uint32_t height, const uint8_t* source,
+    enum class ActorMaskReadResult { Invalid, Empty, Ready };
+
+    inline ActorMaskReadResult ReadActorMask(uint32_t width, uint32_t height, const uint8_t* source,
         size_t rowPitch, std::vector<uint8_t>& mask)
     {
         mask.clear();
@@ -75,7 +77,7 @@ namespace ScreenshotManager::AlphaMatte
         if (!source || !ValidateDimensions(width, height, pixelCount) ||
             pixelCount > SIZE_MAX / 8u || rowPitch < static_cast<size_t>(width) * 8u ||
             rowPitch > SIZE_MAX / height)
-            return false;
+            return ActorMaskReadResult::Invalid;
 
         // The deferred attachment stores an integer rendering ID in each binary16 W channel.
         constexpr uint16_t kOne = 0x3c00;
@@ -97,15 +99,16 @@ namespace ScreenshotManager::AlphaMatte
                     (id & ((1u << (kMantissaBitsWithExponentBias - (id >> 10))) - 1u)) != 0))
                 {
                     mask.clear();
-                    return false;
+                    return ActorMaskReadResult::Invalid;
                 }
                 const bool isActor = id >= kFirstActorId;
                 coverage[x] = isActor ? 255u : 0u;
                 hasActor |= isActor;
             }
         }
-        if (!hasActor) mask.clear();
-        return hasActor;
+        if (hasActor) return ActorMaskReadResult::Ready;
+        mask.clear();
+        return ActorMaskReadResult::Empty;
     }
 
     inline bool ApplyActorMask(uint32_t width, uint32_t height, const uint8_t* color,

@@ -2,7 +2,8 @@ import type { RequestOptions } from '@/bridge/protocol'
 
 export type UiLanguage = 'zh-CN' | 'zh-TW' | 'en' | 'ja'
 export type ImageFormat = 'png' | 'jpeg'
-export type AlphaMode = 'auto_greenscreen' | 'force_transparent' | 'opaque'
+export type AlphaMode = 'auto_greenscreen' | 'force_transparent' | 'actor_cutout' | 'opaque'
+export type ActorCutoutError = 'direct3d11' | 'attachment' | 'no_actor'
 
 export type ResolutionPresetId =
   | 'native'
@@ -32,6 +33,7 @@ export const RESOLUTION_PRESETS: readonly ResolutionPreset[] = [
 export const ALPHA_MODE_VALUES: readonly AlphaMode[] = [
   'auto_greenscreen',
   'force_transparent',
+  'actor_cutout',
   'opaque',
 ]
 
@@ -100,6 +102,7 @@ export interface CaptureCompletedEvent {
   sizeBytes: number
   timestamp: string
   error: string
+  actorCutoutError?: ActorCutoutError | ''
 }
 
 export interface FolderBrowsedEvent {

@@ -139,12 +139,17 @@ export class ScreenshotMockBridgeClient implements ScreenshotBridgeClient {
         if (
           patch.alphaMode === 'auto_greenscreen' ||
           patch.alphaMode === 'force_transparent' ||
+          patch.alphaMode === 'actor_cutout' ||
           patch.alphaMode === 'opaque'
         ) {
           next.alphaMode = patch.alphaMode
         }
         if (typeof patch.outputDir === 'string' && patch.outputDir.trim().length > 0) {
           next.outputDir = patch.outputDir
+        }
+
+        if (next.alphaMode === 'actor_cutout' && next.imageFormat !== 'png') {
+          throw new BridgeError('invalid_params', 'Actor cutout requires PNG')
         }
 
         this.snapshot.config = next
@@ -157,11 +162,14 @@ export class ScreenshotMockBridgeClient implements ScreenshotBridgeClient {
           throw new BridgeError('not_ready', '游戏渲染尚未就绪')
         }
         const cfg = this.snapshot.config
+        if (cfg.alphaMode === 'actor_cutout' && cfg.imageFormat !== 'png') {
+          throw new BridgeError('invalid_params', 'Actor cutout requires PNG')
+        }
         const w = cfg.width === 0 ? this.snapshot.capabilities.windowWidth : cfg.width
         const h = cfg.height === 0 ? this.snapshot.capabilities.windowHeight : cfg.height
         const hasAlpha =
           cfg.imageFormat === 'png' &&
-          (cfg.alphaMode === 'force_transparent' ||
+          (cfg.alphaMode === 'actor_cutout' || cfg.alphaMode === 'force_transparent' ||
             (cfg.alphaMode === 'auto_greenscreen' && this.snapshot.capabilities.greenScreenDetected))
         const ext = cfg.imageFormat === 'jpeg' ? 'jpg' : 'png'
         const ticket = this.nextTicket++

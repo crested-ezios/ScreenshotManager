@@ -468,7 +468,7 @@ namespace
         setId(1, 1, 0x5ffc); // 511, the largest actor ID.
 
         std::vector<uint8_t> mask;
-        Check(ReadActorMask(2, 2, attachment, pitch, mask), "Read padded deferred attachment");
+        Check(ReadActorMask(2, 2, attachment, pitch, mask) == ActorMaskReadResult::Ready, "Read padded deferred attachment");
         Check(mask == std::vector<uint8_t>{0u, 255u, 0u, 255u}, "Only actor IDs supply coverage");
 
         const uint8_t color[]{0, 255, 0, 255, 0, 0, 0, 0, 20, 30, 40, 255, 80, 90, 100, 0};
@@ -480,10 +480,12 @@ namespace
             "Black actor remains opaque and background RGB is cleared");
 
         setId(1, 0, 0x5c01); // 256.25, which cannot be a rendering ID.
-        Check(!ReadActorMask(2, 2, attachment, pitch, mask) && mask.empty(), "Reject a fractional ID");
+        Check(ReadActorMask(2, 2, attachment, pitch, mask) == ActorMaskReadResult::Invalid && mask.empty(),
+            "Reject a fractional ID");
         setId(1, 0, 0);
         setId(1, 1, 0);
-        Check(!ReadActorMask(2, 2, attachment, pitch, mask) && mask.empty(), "An empty actor mask requests fallback");
+        Check(ReadActorMask(2, 2, attachment, pitch, mask) == ActorMaskReadResult::Empty && mask.empty(),
+            "An empty actor mask is distinguishable from an invalid attachment");
     }
 
     // ---- Test 1: AlphaMatte ------------------------------------------------
@@ -898,9 +900,10 @@ namespace
         engine.SetTestUnityThreadBypass(true);
         engine.InitializeWorker();
         engine.SetTestRenderHook(
-            [](uint32_t w, uint32_t h, bool dualPass,
-               std::vector<uint8_t>& outB, std::vector<uint8_t>& outW,
+            [](uint32_t w, uint32_t h, ScreenshotManager::CaptureMatte matte,
+               std::vector<uint8_t>& outB, std::vector<uint8_t>& outW, std::vector<uint8_t>&,
                ScreenshotManager::PixelOrientation& outOrient, std::string&) -> bool {
+                const bool dualPass = matte == ScreenshotManager::CaptureMatte::Difference;
                 const size_t n = static_cast<size_t>(w) * h * 4u;
                 outB.assign(n, 0);
                 outOrient = {false, false};
@@ -1022,9 +1025,10 @@ namespace
         // 180-degree rotated raw buffers (flipHorizontal=true, flipVertical=true)
         // in both opaque and dual-pass alpha modes, verifying PNG, RGBA8, and BGRA8 parity.
         engine.SetTestRenderHook(
-            [](uint32_t w, uint32_t h, bool dualPass,
-               std::vector<uint8_t>& outB, std::vector<uint8_t>& outW,
+            [](uint32_t w, uint32_t h, ScreenshotManager::CaptureMatte matte,
+               std::vector<uint8_t>& outB, std::vector<uint8_t>& outW, std::vector<uint8_t>&,
                ScreenshotManager::PixelOrientation& outOrient, std::string&) -> bool {
+                const bool dualPass = matte == ScreenshotManager::CaptureMatte::Difference;
                 const size_t n = static_cast<size_t>(w) * h * 4u;
                 outB.assign(n, 0);
                 outOrient = {true, true};
@@ -1178,6 +1182,97 @@ namespace
         std::filesystem::remove_all(dir, ec);
     }
 
+    void TestActorCutoutMode()
+    {
+        BeginTest("Explicit actor cutout routing and PNG encoding");
+        using namespace ScreenshotManager;
+        const auto dir = MakeTempTestDir(L"ActorCutout");
+        const auto outPng = dir / L"cutout.png";
+
+        ScreenshotEngine engine;
+        engine.SetTestUnityThreadBypass(true);
+        engine.SetTestGreenScreenOverride(0);
+        engine.InitializeWorker();
+        bool actorVisible = true;
+        CaptureMatte selected = CaptureMatte::Opaque;
+        engine.SetTestRenderHook(
+            [&](uint32_t, uint32_t, CaptureMatte matte, std::vector<uint8_t>& black,
+                std::vector<uint8_t>& white, std::vector<uint8_t>& mask, PixelOrientation&, std::string&) {
+                selected = matte;
+                black = {25, 140, 210, 255, 80, 90, 100, 0};
+                if (matte == CaptureMatte::Difference) white = black;
+                if (matte == CaptureMatte::ActorMask && actorVisible) mask = {0, 255};
+                return true;
+            }, 2u, 1u);
+
+        GakuScreenshotFileRequestV1 request{};
+        request.abiVersion = GAKU_SCREENSHOT_VERSION;
+        request.structSize = sizeof(request);
+        request.width = 2;
+        request.height = 1;
+        request.imageFormat = GAKU_IMAGE_PNG;
+        request.alphaMode = kActorCutoutAlphaMode;
+        const std::string path = PathToUtf8(outPng);
+        std::memcpy(request.outputPathUtf8, path.c_str(), path.size() + 1);
+        uint64_t ticket = 0;
+        Check(engine.RequestFileCapture(&request, &ticket, dir) == GAKU_E_INVALID_ARGUMENT && ticket == 0,
+            "The public v1 request stays limited to its original alpha modes");
+
+        request.imageFormat = GAKU_IMAGE_JPEG;
+        Check(engine.RequestConfiguredFileCapture(request, &ticket, dir) == GAKU_E_INVALID_ARGUMENT && ticket == 0,
+            "Actor cutout does not silently write an opaque JPEG");
+
+        request.imageFormat = GAKU_IMAGE_PNG;
+        Check(engine.RequestConfiguredFileCapture(request, &ticket, dir) == GAKU_OK && selected == CaptureMatte::ActorMask,
+            "Configured PNG requests the actor mask with green screen disabled");
+        GakuScreenshotResultV1 result{};
+        for (int attempt = 0; attempt < 200; ++attempt)
+        {
+            if (engine.PollCapture(ticket, &result) == GAKU_OK && result.state != GAKU_CAPTURE_PENDING) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        WicWriter::DecodedImage image;
+        Check(result.state == GAKU_CAPTURE_SUCCEEDED && result.hasAlpha == 1u &&
+            WicWriter::ReadImageForTest(outPng, image, nullptr) && image.hasAlphaChannel &&
+            image.rgbaTopDown == std::vector<uint8_t>{0, 0, 0, 0, 80, 90, 100, 255},
+            "Actor cutout PNG preserves actor color and has a transparent background");
+        engine.ReleaseTicket(ticket);
+
+        actorVisible = false;
+        std::error_code ec;
+        std::filesystem::remove(outPng, ec);
+        Check(engine.RequestConfiguredFileCapture(request, &ticket, dir) == GAKU_OK &&
+            engine.PollCapture(ticket, &result) == GAKU_OK && result.state == GAKU_CAPTURE_FAILED &&
+            std::string(result.errorMessage).find("No actor pixels") != std::string::npos &&
+            !std::filesystem::exists(outPng),
+            "A missing actor fails its ticket without writing an image or using the legacy matte");
+        engine.ReleaseTicket(ticket);
+
+        std::vector<uint8_t> immediatePixels(8);
+        GakuScreenshotFrameInfoV1 info{};
+        GakuScreenshotFrameRequestV1 frame{GAKU_SCREENSHOT_VERSION, sizeof(frame), 2, 1,
+            GAKU_PIXEL_RGBA8_SRGB_TOPDOWN, GAKU_SCREENSHOT_ALPHA_AUTO_GREENSCREEN};
+        engine.SetTestGreenScreenOverride(1);
+        Check(engine.CaptureFrameImmediate(&frame, immediatePixels.data(), immediatePixels.size(),
+            &info, nullptr, 0) == GAKU_OK && selected == CaptureMatte::Difference,
+            "Auto uses difference matting with green screen active");
+        engine.SetTestGreenScreenOverride(0);
+        Check(engine.CaptureFrameImmediate(&frame, immediatePixels.data(), immediatePixels.size(),
+            &info, nullptr, 0) == GAKU_OK && selected == CaptureMatte::Opaque,
+            "Auto is opaque with green screen inactive");
+        frame.alphaMode = GAKU_SCREENSHOT_ALPHA_FORCE_TRANSPARENT;
+        Check(engine.CaptureFrameImmediate(&frame, immediatePixels.data(), immediatePixels.size(),
+            &info, nullptr, 0) == GAKU_OK && selected == CaptureMatte::Difference,
+            "Force transparent keeps the original difference matte");
+        frame.alphaMode = kActorCutoutAlphaMode;
+        Check(engine.CaptureFrameImmediate(&frame, immediatePixels.data(), immediatePixels.size(),
+            &info, nullptr, 0) == GAKU_E_INVALID_ARGUMENT,
+            "Public immediate ABI does not expose the private actor cutout mode");
+
+        engine.Shutdown();
+        std::filesystem::remove_all(dir, ec);
+    }
+
     // ---- Test 5: ScreenshotWebPanel Bridge Contract ------------------------
 
     void TestWebPanelBridge()
@@ -1193,7 +1288,8 @@ namespace
         engine.SetTestGreenScreenOverride(1);
         engine.InitializeWorker();
         engine.SetTestRenderHook(
-            [](uint32_t w, uint32_t h, bool, std::vector<uint8_t>& b, std::vector<uint8_t>& wBuf,
+            [](uint32_t w, uint32_t h, ScreenshotManager::CaptureMatte,
+               std::vector<uint8_t>& b, std::vector<uint8_t>& wBuf, std::vector<uint8_t>&,
                ScreenshotManager::PixelOrientation& orient, std::string&) {
                 b.assign(static_cast<size_t>(w) * h * 4u, 200);
                 wBuf.assign(static_cast<size_t>(w) * h * 4u, 200);
@@ -1288,6 +1384,18 @@ namespace
         }
         Check(sawStateChanged && sawCaptureCompleted,
             "OnUiTick emits state.changed and capture.completed events");
+
+        const auto actorCfg = req("config.set", R"({"alphaMode":"actor_cutout"})");
+        Check(actorCfg.BoolPath("ok", false) && actorCfg.StringPath("result.config.alphaMode", "") == "actor_cutout",
+            "config.set persists actor cutout");
+        const auto actorJpeg = req("config.set", R"({"imageFormat":"jpeg"})");
+        Check(!actorJpeg.BoolPath("ok", true) && actorJpeg.StringPath("error.code", "") == "invalid_params",
+            "config.set rejects JPEG when actor cutout is configured");
+        const auto actorTake = req("capture.take", R"({"width":64,"height":64})");
+        bridge.OnUiTick();
+        Check(actorTake.BoolPath("ok", false) && std::any_of(events.begin(), events.end(), [](const std::string& ev) {
+            return ev.find("\"actorCutoutError\":\"no_actor\"") != std::string::npos;
+        }), "capture.take reports a stable localized error key when the actor mask is empty");
 
         Check(req("folder.open").BoolPath("ok", false) && folderOpened,
             "folder.open invokes host folder opener");
@@ -1526,7 +1634,8 @@ namespace
         BeginTest("Swapchain Present Backbuffer Capture State Machine");
         ScreenshotManager::ScreenshotEngine engine;
         engine.SetTestRenderHook(
-            [](uint32_t, uint32_t, bool, std::vector<uint8_t>&, std::vector<uint8_t>&,
+            [](uint32_t, uint32_t, ScreenshotManager::CaptureMatte,
+                std::vector<uint8_t>&, std::vector<uint8_t>&, std::vector<uint8_t>&,
                 ScreenshotManager::PixelOrientation&, std::string&) {
                 return true;
             },
@@ -1656,9 +1765,10 @@ namespace
         engine.SetTestPresentHookOverride(true);
         engine.InitializeWorker();
         engine.SetTestRenderHook(
-            [&](uint32_t w, uint32_t h, bool dualPass,
-                std::vector<uint8_t>& outB, std::vector<uint8_t>& outW,
+            [&](uint32_t w, uint32_t h, ScreenshotManager::CaptureMatte matte,
+                std::vector<uint8_t>& outB, std::vector<uint8_t>& outW, std::vector<uint8_t>&,
                 ScreenshotManager::PixelOrientation& outOrient, std::string&) -> bool {
+                const bool dualPass = matte == ScreenshotManager::CaptureMatte::Difference;
                 const size_t n = static_cast<size_t>(w) * h * 4u;
                 outB.assign(n, 0);
                 if (dualPass) outW.assign(n, 0);
@@ -2020,9 +2130,10 @@ namespace
         engine.SetTestPresentHookOverride(true);
         engine.InitializeWorker();
         engine.SetTestRenderHook(
-            [&](uint32_t w, uint32_t h, bool dualPass,
-                std::vector<uint8_t>& outB, std::vector<uint8_t>& outW,
+            [&](uint32_t w, uint32_t h, ScreenshotManager::CaptureMatte matte,
+                std::vector<uint8_t>& outB, std::vector<uint8_t>& outW, std::vector<uint8_t>&,
                 ScreenshotManager::PixelOrientation& outOrient, std::string&) -> bool {
+                const bool dualPass = matte == ScreenshotManager::CaptureMatte::Difference;
                 const size_t n = static_cast<size_t>(w) * h * 4u;
                 outB.assign(n, 0);
                 if (dualPass) outW.assign(n, 0);
@@ -2263,6 +2374,7 @@ namespace
 int main(int argc, char** argv)
 {
     TestActorMask();
+    TestActorCutoutMode();
     TestAlphaMatte();
     TestDxgiRowPitchUnpack();
     TestWicImageWriter();

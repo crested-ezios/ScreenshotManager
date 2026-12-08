@@ -411,7 +411,7 @@ namespace
         std::memcpy(req.outputPathUtf8, pathUtf8.c_str(), pathUtf8.size() + 1u);
 
         uint64_t ticket = 0;
-        const GakuStatus st = ctx->engine.RequestFileCapture(&req, &ticket, outDir);
+        const GakuStatus st = ctx->engine.RequestConfiguredFileCapture(req, &ticket, outDir);
         if (st == GAKU_OK)
         {
             char msg[256]{};
@@ -421,6 +421,11 @@ namespace
         }
         else
         {
+            if (cfg.alphaMode == ScreenshotManager::kActorCutoutAlphaMode && cfg.imageFormat != GAKU_IMAGE_PNG)
+            {
+                ctx->Log(GAKU_LOG_WARNING, "[ScreenshotManager] Actor cutout requires PNG");
+                return;
+            }
             char msg[160]{};
             std::snprintf(msg, sizeof(msg), "[ScreenshotManager] Hotkey capture unavailable (status=%d)", st);
             ctx->Log(GAKU_LOG_WARNING, msg);

@@ -332,7 +332,7 @@ class ScreenshotStore {
               }
             : {
                 kind: 'error',
-                text: msgCaptureFailed(this.state.language, notice.error),
+                text: msgCaptureFailed(this.state.language, notice.error, notice.actorCutoutError),
               },
         })
       }),
