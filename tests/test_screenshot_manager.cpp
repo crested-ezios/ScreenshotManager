@@ -1199,16 +1199,29 @@ namespace
             [&](uint32_t, uint32_t, CaptureMatte matte, std::vector<uint8_t>& black,
                 std::vector<uint8_t>& white, std::vector<uint8_t>& mask, PixelOrientation&, std::string&) {
                 selected = matte;
-                black = {25, 140, 210, 255, 80, 90, 100, 0};
-                if (matte == CaptureMatte::Difference) white = black;
-                if (matte == CaptureMatte::ActorMask && actorVisible) mask = {0, 255};
+                black = {0, 0, 0, 255, 80, 90, 100, 0, 30, 40, 50, 255};
+                // The last two pixels have partial coverage in the black/white matte.
+                // Only the first of those surfaces participates in the deferred actor attachment.
+                if (matte == CaptureMatte::Difference)
+                    white = {224, 224, 224, 255, 192, 202, 212, 0, 198, 208, 218, 255};
+                if (matte == CaptureMatte::ActorMask && actorVisible) mask = {0, 255, 0};
                 return true;
-            }, 2u, 1u);
+            }, 3u, 1u);
+
+        const auto waitForCapture = [&](uint64_t ticket) {
+            GakuScreenshotResultV1 result{};
+            for (int attempt = 0; attempt < 200; ++attempt)
+            {
+                if (engine.PollCapture(ticket, &result) == GAKU_OK && result.state != GAKU_CAPTURE_PENDING) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            return result;
+        };
 
         GakuScreenshotFileRequestV1 request{};
         request.abiVersion = GAKU_SCREENSHOT_VERSION;
         request.structSize = sizeof(request);
-        request.width = 2;
+        request.width = 3;
         request.height = 1;
         request.imageFormat = GAKU_IMAGE_PNG;
         request.alphaMode = kActorCutoutAlphaMode;
@@ -1225,17 +1238,38 @@ namespace
         request.imageFormat = GAKU_IMAGE_PNG;
         Check(engine.RequestConfiguredFileCapture(request, &ticket, dir) == GAKU_OK && selected == CaptureMatte::ActorMask,
             "Configured PNG requests the actor mask with green screen disabled");
-        GakuScreenshotResultV1 result{};
-        for (int attempt = 0; attempt < 200; ++attempt)
-        {
-            if (engine.PollCapture(ticket, &result) == GAKU_OK && result.state != GAKU_CAPTURE_PENDING) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        auto result = waitForCapture(ticket);
         WicWriter::DecodedImage image;
+        const std::vector<uint8_t> expectedActor{0, 0, 0, 0, 80, 90, 100, 255, 0, 0, 0, 0};
         Check(result.state == GAKU_CAPTURE_SUCCEEDED && result.hasAlpha == 1u &&
             WicWriter::ReadImageForTest(outPng, image, nullptr) && image.hasAlphaChannel &&
-            image.rgbaTopDown == std::vector<uint8_t>{0, 0, 0, 0, 80, 90, 100, 255},
-            "Actor cutout PNG preserves actor color and has a transparent background");
+            image.rgbaTopDown == expectedActor,
+            "Actor cutout PNG keeps binary coverage and zeros RGB outside the deferred actor mask");
+        engine.ReleaseTicket(ticket);
+
+        engine.SetTestGreenScreenOverride(1);
+        request.alphaMode = GAKU_SCREENSHOT_ALPHA_FORCE_TRANSPARENT;
+        Check(engine.RequestConfiguredFileCapture(request, &ticket, dir) == GAKU_OK &&
+            selected == CaptureMatte::Difference,
+            "Force transparent uses the black/white matte for the same capture fixture");
+        result = waitForCapture(ticket);
+        Check(result.state == GAKU_CAPTURE_SUCCEEDED && result.hasAlpha == 1u &&
+            WicWriter::ReadImageForTest(outPng, image, nullptr) && image.hasAlphaChannel &&
+            image.rgbaTopDown.size() == expectedActor.size() &&
+            std::abs(static_cast<int>(image.rgbaTopDown[7]) - 128) <= 1 &&
+            std::abs(static_cast<int>(image.rgbaTopDown[11]) - 64) <= 1,
+            "Force-transparent PNG retains the two intermediate alpha values");
+        engine.ReleaseTicket(ticket);
+
+        request.alphaMode = kActorCutoutAlphaMode;
+        Check(engine.RequestConfiguredFileCapture(request, &ticket, dir) == GAKU_OK &&
+            selected == CaptureMatte::ActorMask,
+            "Green screen keeps the explicitly selected actor mask");
+        result = waitForCapture(ticket);
+        Check(result.state == GAKU_CAPTURE_SUCCEEDED && result.hasAlpha == 1u &&
+            WicWriter::ReadImageForTest(outPng, image, nullptr) && image.hasAlphaChannel &&
+            image.rgbaTopDown == expectedActor,
+            "Actor cutout still encodes the same binary coverage on green screen");
         engine.ReleaseTicket(ticket);
 
         actorVisible = false;
@@ -1248,9 +1282,9 @@ namespace
             "A missing actor fails its ticket without writing an image or using the legacy matte");
         engine.ReleaseTicket(ticket);
 
-        std::vector<uint8_t> immediatePixels(8);
+        std::vector<uint8_t> immediatePixels(12);
         GakuScreenshotFrameInfoV1 info{};
-        GakuScreenshotFrameRequestV1 frame{GAKU_SCREENSHOT_VERSION, sizeof(frame), 2, 1,
+        GakuScreenshotFrameRequestV1 frame{GAKU_SCREENSHOT_VERSION, sizeof(frame), 3, 1,
             GAKU_PIXEL_RGBA8_SRGB_TOPDOWN, GAKU_SCREENSHOT_ALPHA_AUTO_GREENSCREEN};
         engine.SetTestGreenScreenOverride(1);
         Check(engine.CaptureFrameImmediate(&frame, immediatePixels.data(), immediatePixels.size(),
