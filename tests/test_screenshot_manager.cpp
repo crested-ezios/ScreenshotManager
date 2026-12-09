@@ -1273,6 +1273,90 @@ namespace
         std::filesystem::remove_all(dir, ec);
     }
 
+    void TestCaptureTicketLifetime()
+    {
+        BeginTest("Completion notices retire UI tickets and preserve caller-managed tickets");
+        using namespace ScreenshotManager;
+        const auto dir = MakeTempTestDir(L"TicketLifetime");
+
+        ScreenshotEngine engine;
+        engine.SetTestUnityThreadBypass(true);
+        bool actorVisible = true;
+        engine.SetTestRenderHook([&](uint32_t, uint32_t, CaptureMatte matte, std::vector<uint8_t>& black,
+                std::vector<uint8_t>&, std::vector<uint8_t>& mask, PixelOrientation&, std::string&) {
+            black = {30, 60, 100, 255};
+            if (matte == CaptureMatte::ActorMask && actorVisible) mask = {255};
+            return true;
+        }, 1u, 1u);
+
+        const auto waitNotice = [&](uint64_t ticket) {
+            for (int attempt = 0; attempt < 200; ++attempt)
+            {
+                bool inFlight = false;
+                uint32_t pending = 0;
+                std::string lastError;
+                std::vector<RecentCaptureEntry> recent;
+                std::vector<CaptureCompletionNotice> notices;
+                engine.CopyStatusSnapshot(inFlight, pending, lastError, recent, notices);
+                for (const auto& notice : notices)
+                    if (notice.ticket == ticket) return notice;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return CaptureCompletionNotice{};
+        };
+
+        GakuScreenshotFileRequestV1 request{};
+        request.abiVersion = GAKU_SCREENSHOT_VERSION;
+        request.structSize = sizeof(request);
+        request.width = 1;
+        request.height = 1;
+        request.imageFormat = GAKU_IMAGE_PNG;
+        request.alphaMode = GAKU_SCREENSHOT_ALPHA_OPAQUE;
+        uint64_t publicTicket = 0;
+        Check(engine.RequestFileCapture(&request, &publicTicket, dir) == GAKU_OK && waitNotice(publicTicket).ok,
+            "Public pollable capture emits the usual encoder completion");
+
+        request.alphaMode = kActorCutoutAlphaMode;
+        actorVisible = false;
+        uint64_t mcpTicket = 0;
+        Check(engine.RequestConfiguredFileCapture(request, &mcpTicket, dir) == GAKU_OK &&
+                waitNotice(mcpTicket).actorCutoutError == ActorCutoutError::NoActor,
+            "Configured polling capture retains the original actor cutout error");
+
+        bool allNoticesDelivered = true;
+        bool allTicketsRetired = true;
+        for (int attempt = 0; attempt < 70; ++attempt)
+        {
+            actorVisible = attempt % 2 == 0;
+            uint64_t ticket = 0;
+            if (engine.RequestConfiguredFileCapture(request, &ticket, dir, CaptureTicketLifetime::UntilCompletion) != GAKU_OK)
+            {
+                allNoticesDelivered = false;
+                break;
+            }
+            const auto notice = waitNotice(ticket);
+            allNoticesDelivered &= notice.ticket == ticket && notice.ok == actorVisible &&
+                notice.actorCutoutError == (actorVisible ? ActorCutoutError::None : ActorCutoutError::NoActor);
+            GakuScreenshotResultV1 result{};
+            allTicketsRetired &= engine.PollCapture(ticket, &result) == GAKU_E_INVALID_ARGUMENT;
+        }
+        Check(allNoticesDelivered, "70 interleaved successful and failed UI captures all publish matching notices");
+        Check(allTicketsRetired, "Completed UI captures stop occupying ticket slots");
+
+        GakuScreenshotResultV1 owned{};
+        Check(engine.PollCapture(publicTicket, &owned) == GAKU_OK && owned.state == GAKU_CAPTURE_SUCCEEDED &&
+                engine.ReleaseTicket(publicTicket) == GAKU_OK,
+            "Public caller can poll and release its completed ticket after the UI soak");
+        Check(engine.PollCapture(mcpTicket, &owned) == GAKU_OK && owned.state == GAKU_CAPTURE_FAILED &&
+                std::string(owned.errorMessage).find("No actor pixels") != std::string::npos &&
+                engine.ReleaseTicket(mcpTicket) == GAKU_OK,
+            "MCP caller can poll and release its failed ticket after the UI soak");
+
+        engine.Shutdown();
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+
     // ---- Test 5: ScreenshotWebPanel Bridge Contract ------------------------
 
     void TestWebPanelBridge()
@@ -2375,6 +2459,7 @@ int main(int argc, char** argv)
 {
     TestActorMask();
     TestActorCutoutMode();
+    TestCaptureTicketLifetime();
     TestAlphaMatte();
     TestDxgiRowPitchUnpack();
     TestWicImageWriter();

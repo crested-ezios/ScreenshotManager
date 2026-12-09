@@ -470,7 +470,8 @@ namespace ScreenshotManager::WebPanel
             std::memcpy(req.outputPathUtf8, targetUtf8.c_str(), targetUtf8.size() + 1u);
 
             uint64_t ticket = 0;
-            const GakuStatus st = engine_.RequestConfiguredFileCapture(req, &ticket, outDir);
+            const GakuStatus st = engine_.RequestConfiguredFileCapture(req, &ticket, outDir,
+                CaptureTicketLifetime::UntilCompletion);
             if (st == GAKU_E_UNAVAILABLE)
                 return CmdResult::Err("not_ready", "Game runtime or main camera is not ready");
             if (st != GAKU_OK)

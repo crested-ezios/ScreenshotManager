@@ -411,7 +411,8 @@ namespace
         std::memcpy(req.outputPathUtf8, pathUtf8.c_str(), pathUtf8.size() + 1u);
 
         uint64_t ticket = 0;
-        const GakuStatus st = ctx->engine.RequestConfiguredFileCapture(req, &ticket, outDir);
+        const GakuStatus st = ctx->engine.RequestConfiguredFileCapture(req, &ticket, outDir,
+            ScreenshotManager::CaptureTicketLifetime::UntilCompletion);
         if (st == GAKU_OK)
         {
             char msg[256]{};

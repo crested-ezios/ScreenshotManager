@@ -60,6 +60,7 @@ namespace ScreenshotManager
     };
 
     enum class CaptureMatte { Opaque, Difference, ActorMask };
+    enum class CaptureTicketLifetime { CallerManaged, UntilCompletion };
     enum class ActorCutoutError { None, Direct3D11, Attachment, NoActor };
 
     struct CaptureCompletionNotice
@@ -428,6 +429,9 @@ namespace ScreenshotManager
                         ticket->errorMessage = "Plugin shutting down";
                     }
                 }
+                std::erase_if(tickets_, [](const auto& item) {
+                    return item.second && item.second->lifetime == CaptureTicketLifetime::UntilCompletion;
+                });
             }
             {
                 std::lock_guard<std::mutex> lock(workerMutex_);
@@ -588,18 +592,20 @@ namespace ScreenshotManager
         GakuStatus RequestFileCapture(const GakuScreenshotFileRequestV1* request, uint64_t* outTicket,
             const std::filesystem::path& fallbackOutputDir = {})
         {
-            return QueueFileCapture(request, outTicket, fallbackOutputDir, false);
+            return QueueFileCapture(request, outTicket, fallbackOutputDir, false, CaptureTicketLifetime::CallerManaged);
         }
 
         GakuStatus RequestConfiguredFileCapture(const GakuScreenshotFileRequestV1& request, uint64_t* outTicket,
-            const std::filesystem::path& fallbackOutputDir)
+            const std::filesystem::path& fallbackOutputDir,
+            CaptureTicketLifetime lifetime = CaptureTicketLifetime::CallerManaged)
         {
-            return QueueFileCapture(&request, outTicket, fallbackOutputDir, request.alphaMode == kActorCutoutAlphaMode);
+            return QueueFileCapture(&request, outTicket, fallbackOutputDir,
+                request.alphaMode == kActorCutoutAlphaMode, lifetime);
         }
 
     private:
         GakuStatus QueueFileCapture(const GakuScreenshotFileRequestV1* request, uint64_t* outTicket,
-            const std::filesystem::path& fallbackOutputDir, bool actorCutout)
+            const std::filesystem::path& fallbackOutputDir, bool actorCutout, CaptureTicketLifetime lifetime)
         {
             if (!request || !outTicket) return GAKU_E_INVALID_ARGUMENT;
             *outTicket = 0;
@@ -655,6 +661,7 @@ namespace ScreenshotManager
                 const uint64_t id = nextTicketId_.fetch_add(1, std::memory_order_relaxed);
                 ticketObj->id = id;
                 ticketObj->state = GAKU_CAPTURE_PENDING;
+                ticketObj->lifetime = lifetime;
                 ticketObj->savedPath = targetPath;
                 ticketObj->savedPathUtf8 = savedPathUtf8;
                 ticketObj->requestedWidth = request->width;
@@ -1055,6 +1062,7 @@ namespace ScreenshotManager
         {
             uint64_t id{0};
             uint32_t state{GAKU_CAPTURE_PENDING};
+            CaptureTicketLifetime lifetime{CaptureTicketLifetime::CallerManaged};
             uint32_t requestedWidth{0};
             uint32_t requestedHeight{0};
             uint32_t width{0};
@@ -2420,6 +2428,8 @@ namespace ScreenshotManager
                 ticket.state = GAKU_CAPTURE_FAILED;
                 ticket.errorCode = code;
                 ticket.errorMessage = msg;
+                if (ticket.lifetime == CaptureTicketLifetime::UntilCompletion)
+                    tickets_.erase(ticket.id);
             }
             {
                 std::lock_guard<std::mutex> lock(recentMutex_);
@@ -2508,6 +2518,8 @@ namespace ScreenshotManager
                     job.ticket->hasAlpha = useAlpha;
                     job.ticket->errorCode = GAKU_OK;
                     job.ticket->errorMessage.clear();
+                    if (job.ticket->lifetime == CaptureTicketLifetime::UntilCompletion)
+                        tickets_.erase(job.ticket->id);
                 }
 
                 {
