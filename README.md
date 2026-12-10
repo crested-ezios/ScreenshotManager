@@ -1,4 +1,6 @@
-﻿# ScreenshotManager
+**English** | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
+
+# ScreenshotManager
 
 Independent GakuLoader v1 native plugin providing multi-resolution offscreen screenshot capture and ACES-calibrated Green Screen alpha extraction.
 

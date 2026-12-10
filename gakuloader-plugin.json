@@ -11,6 +11,12 @@
     "zh-Hant": "適用於 GakuLoader 的多解析度離屏截圖與 ACES 綠幕去背外掛。",
     "ja": "GakuLoader 向けのマルチ解像度オフスクリーン撮影および ACES グリーンスクリーン透過プラグイン。"
   },
+  "localizedReadmes": {
+    "en": "README.md",
+    "zh-CN": "README.zh-CN.md",
+    "ja": "README.ja.md",
+    "default": "README.md"
+  },
   "authors": [
     "crested-ezios"
   ],
