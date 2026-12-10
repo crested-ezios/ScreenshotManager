@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <vector>
 
 namespace ScreenshotManager::AlphaMatte
 {
@@ -61,6 +63,71 @@ namespace ScreenshotManager::AlphaMatte
                 outRgba[d + 1] = srcRgba[s + 1];
                 outRgba[d + 2] = srcRgba[s + 2];
                 outRgba[d + 3] = 255u;
+            });
+        return true;
+    }
+
+    inline bool ReadActorMask(uint32_t width, uint32_t height, const uint8_t* source,
+        size_t rowPitch, std::vector<uint8_t>& mask)
+    {
+        mask.clear();
+        size_t pixelCount = 0;
+        if (!source || !ValidateDimensions(width, height, pixelCount) ||
+            pixelCount > SIZE_MAX / 8u || rowPitch < static_cast<size_t>(width) * 8u ||
+            rowPitch > SIZE_MAX / height)
+            return false;
+
+        // The deferred attachment stores an integer rendering ID in each binary16 W channel.
+        constexpr uint16_t kOne = 0x3c00;
+        constexpr uint16_t kFirstActorId = 0x5c00; // 256 (actor bit 8)
+        constexpr uint16_t kLastId = 0x5ffc;       // 511
+        constexpr unsigned kMantissaBitsWithExponentBias = 10u + 15u;
+        bool hasActor = false;
+        mask.resize(pixelCount);
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            const uint8_t* row = source + static_cast<size_t>(y) * rowPitch;
+            uint8_t* coverage = mask.data() + static_cast<size_t>(y) * width;
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                uint16_t id = 0;
+                std::memcpy(&id, row + static_cast<size_t>(x) * 8u + 6u, sizeof(id));
+                if (id == 0x8000) id = 0; // Negative zero.
+                if (id != 0 && (id < kOne || id > kLastId ||
+                    (id & ((1u << (kMantissaBitsWithExponentBias - (id >> 10))) - 1u)) != 0))
+                {
+                    mask.clear();
+                    return false;
+                }
+                const bool isActor = id >= kFirstActorId;
+                coverage[x] = isActor ? 255u : 0u;
+                hasActor |= isActor;
+            }
+        }
+        if (!hasActor) mask.clear();
+        return hasActor;
+    }
+
+    inline bool ApplyActorMask(uint32_t width, uint32_t height, const uint8_t* color,
+        const std::vector<uint8_t>& mask, uint8_t* output, bool flipVertical, bool flipHorizontal) noexcept
+    {
+        size_t pixelCount = 0;
+        if (!color || !output || !ValidateDimensions(width, height, pixelCount) || mask.size() != pixelCount)
+            return false;
+
+        detail::TransformRgbaGrid(width, height, flipVertical, flipHorizontal,
+            [&](size_t s, size_t d) noexcept {
+                if (mask[s / 4u])
+                {
+                    output[d + 0] = color[s + 0];
+                    output[d + 1] = color[s + 1];
+                    output[d + 2] = color[s + 2];
+                    output[d + 3] = 255u;
+                }
+                else
+                {
+                    std::memset(output + d, 0, 4u);
+                }
             });
         return true;
     }

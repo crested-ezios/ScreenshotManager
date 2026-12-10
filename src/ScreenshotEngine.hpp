@@ -436,6 +436,7 @@ namespace ScreenshotManager
                 encodeQueue_.clear();
             }
             ReleasePresentHook();
+            ReleaseActorMaskHook();
             ReleaseGpuPools();
             runtimeReady_.store(false, std::memory_order_release);
         }
@@ -788,28 +789,15 @@ namespace ScreenshotManager
             PixelOrientation orientation{};
             std::string captureError;
             if (!CaptureRawBuffers(targetW, targetH, useAlpha,
-                immediateBlack_, immediateWhite_, orientation, captureError))
+                immediateBlack_, immediateWhite_, immediateActorMask_, orientation, captureError))
             {
                 setErr(captureError);
                 return GAKU_E_UNAVAILABLE;
             }
 
             uint8_t* dst = static_cast<uint8_t*>(outPixels);
-            bool matteOk = false;
-            if (useAlpha)
-            {
-                matteOk = AlphaMatte::ExtractAlphaDifferenceMatte(
-                    targetW, targetH, immediateBlack_.data(), immediateWhite_.data(), dst,
-                    orientation.flipVertical, orientation.flipHorizontal);
-            }
-            else
-            {
-                matteOk = AlphaMatte::CopyOpaqueToRgba(
-                    targetW, targetH, immediateBlack_.data(),
-                    orientation.flipVertical, dst, orientation.flipHorizontal);
-            }
-
-            if (!matteOk)
+            if (!ConvertCapture(targetW, targetH, useAlpha, immediateBlack_, immediateWhite_,
+                immediateActorMask_, orientation, dst))
             {
                 setErr("Alpha/pixel conversion failed");
                 return GAKU_E_INTERNAL;
@@ -1068,7 +1056,22 @@ namespace ScreenshotManager
             PixelOrientation orientation{};
             std::vector<uint8_t> blackRgba;
             std::vector<uint8_t> whiteRgba;
+            std::vector<uint8_t> actorMask;
         };
+
+        static bool ConvertCapture(uint32_t width, uint32_t height, bool useAlpha,
+            const std::vector<uint8_t>& black, const std::vector<uint8_t>& white,
+            const std::vector<uint8_t>& actorMask, PixelOrientation orientation, uint8_t* output)
+        {
+            if (!useAlpha)
+                return AlphaMatte::CopyOpaqueToRgba(width, height, black.data(),
+                    orientation.flipVertical, output, orientation.flipHorizontal);
+            if (!actorMask.empty())
+                return AlphaMatte::ApplyActorMask(width, height, black.data(), actorMask, output,
+                    orientation.flipVertical, orientation.flipHorizontal);
+            return AlphaMatte::ExtractAlphaDifferenceMatte(width, height, black.data(), white.data(), output,
+                orientation.flipVertical, orientation.flipHorizontal);
+        }
 
         static void CopyCString(char* dst, size_t capacity, const std::string& src) noexcept
         {
@@ -1245,6 +1248,10 @@ namespace ScreenshotManager
 
             // Texture::GetNativeTexturePtr
             mTexGetNativePtr_ = il2cpp_.FindMethodExact(textureClass_, "GetNativeTexturePtr", false, {0x18}, {});
+            void* graphicsDeviceType = core("UnityEngine.Rendering", "GraphicsDeviceType");
+            mGetGraphicsDeviceType_ = il2cpp_.FindMethodExact(core("UnityEngine", "SystemInfo"),
+                "get_graphicsDeviceType", true, {0x11, graphicsDeviceType}, {});
+            il2cpp_.ReadEnumInt(graphicsDeviceType, "Direct3D11", enumGraphicsD3D11_);
 
             // Texture2D fallback
             if (texture2DClass_ && rectOk)
@@ -1595,10 +1602,12 @@ namespace ScreenshotManager
         void ReleaseGpuPools()
         {
             offscreenPool_.Release();
+            actorMaskPool_.Release();
         }
 
-        static bool ReadbackD3D11TextureToRgba(ID3D11Texture2D* srcTex, uint32_t expectedW, uint32_t expectedH,
-            D3D11ReadbackPool& pool, std::vector<uint8_t>& outRgba, DXGI_FORMAT* outCopyFormat = nullptr)
+        template <typename ReadPixels>
+        static bool ReadbackD3D11Texture(ID3D11Texture2D* srcTex, uint32_t expectedW, uint32_t expectedH,
+            D3D11ReadbackPool& pool, ReadPixels&& readPixels)
         {
             if (!srcTex) return false;
             D3D11_TEXTURE2D_DESC desc{};
@@ -1671,19 +1680,29 @@ namespace ScreenshotManager
             if (FAILED(ctx->Map(pool.stagingTex.Get(), 0, D3D11_MAP_READ, 0, &mapped)) || !mapped.pData)
                 return false;
 
-            const bool unpacked = UnpackDxgiPixelsToRgba(
-                copyFmt, expectedW, expectedH, static_cast<const uint8_t*>(mapped.pData), mapped.RowPitch, outRgba);
-            ctx->Unmap(pool.stagingTex.Get(), 0);
-            if (outCopyFormat) *outCopyFormat = copyFmt;
-            return unpacked;
+            struct MapGuard
+            {
+                ID3D11DeviceContext* context;
+                ID3D11Texture2D* texture;
+                ~MapGuard() { context->Unmap(texture, 0); }
+            } mappedGuard{ctx.Get(), pool.stagingTex.Get()};
+            return readPixels(copyFmt, static_cast<const uint8_t*>(mapped.pData), mapped.RowPitch);
         }
 
-        bool ReadbackTextureD3D11(void* rt, uint32_t width, uint32_t height,
-            std::vector<uint8_t>& outRgba, PixelOrientation& outOrientation)
+        static bool ReadbackD3D11TextureToRgba(ID3D11Texture2D* srcTex, uint32_t width, uint32_t height,
+            D3D11ReadbackPool& pool, std::vector<uint8_t>& outRgba)
         {
-            if (!rt || !mTexGetNativePtr_) return false;
+            return ReadbackD3D11Texture(srcTex, width, height, pool,
+                [&](DXGI_FORMAT format, const uint8_t* pixels, UINT rowPitch) {
+                    return UnpackDxgiPixelsToRgba(format, width, height, pixels, rowPitch, outRgba);
+                });
+        }
+
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> GetD3D11Texture(void* rt)
+        {
+            if (!rt || !mTexGetNativePtr_) return {};
             void* nativePtr = nullptr;
-            if (!il2cpp_.ReadPtr(mTexGetNativePtr_, rt, nativePtr) || !nativePtr) return false;
+            if (!il2cpp_.ReadPtr(mTexGetNativePtr_, rt, nativePtr) || !nativePtr) return {};
 
             IUnknown* unk = static_cast<IUnknown*>(nativePtr);
             Microsoft::WRL::ComPtr<ID3D11Texture2D> srcTex;
@@ -1691,12 +1710,19 @@ namespace ScreenshotManager
             {
                 Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
                 if (FAILED(unk->QueryInterface(__uuidof(ID3D11ShaderResourceView), reinterpret_cast<void**>(srv.GetAddressOf()))) || !srv)
-                    return false;
+                    return {};
                 Microsoft::WRL::ComPtr<ID3D11Resource> res;
                 srv->GetResource(res.GetAddressOf());
                 if (!res || FAILED(res.As(&srcTex)))
-                    return false;
+                    return {};
             }
+            return srcTex;
+        }
+
+        bool ReadbackTextureD3D11(void* rt, uint32_t width, uint32_t height,
+            std::vector<uint8_t>& outRgba, PixelOrientation& outOrientation)
+        {
+            auto srcTex = GetD3D11Texture(rt);
             if (!ReadbackD3D11TextureToRgba(srcTex.Get(), width, height, offscreenPool_, outRgba))
                 return false;
 
@@ -1704,6 +1730,23 @@ namespace ScreenshotManager
             // (vertically flipped relative to upright top-down, with un-mirrored columns).
             outOrientation = OffscreenRenderOrientation();
             return true;
+        }
+
+        bool ReadbackActorMask(void* rt, uint32_t width, uint32_t height, std::vector<uint8_t>& outMask)
+        {
+            if (!rt || !IsUnityAlive(rt)) return false;
+            auto texture = GetD3D11Texture(rt);
+            if (!texture) return false;
+            D3D11_TEXTURE2D_DESC desc{};
+            texture->GetDesc(&desc);
+            if (desc.ArraySize != 1u || desc.SampleDesc.Count != 1u ||
+                ResolveCopyFormat(desc.Format) != DXGI_FORMAT_R16G16B16A16_FLOAT)
+                return false;
+
+            return ReadbackD3D11Texture(texture.Get(), width, height, actorMaskPool_,
+                [&](DXGI_FORMAT, const uint8_t* pixels, UINT rowPitch) {
+                    return AlphaMatte::ReadActorMask(width, height, pixels, rowPitch, outMask);
+                });
         }
 
         bool ReadbackTexture2DFallback(void* rt, uint32_t width, uint32_t height,
@@ -1807,15 +1850,159 @@ namespace ScreenshotManager
             return true;
         }
 
-        bool CaptureRawBuffers(uint32_t width, uint32_t height, bool dualPassAlpha,
-            std::vector<uint8_t>& outBlack, std::vector<uint8_t>& outWhite,
+        struct ActorMaskFrame
+        {
+            ScreenshotEngine& engine;
+            void* camera;
+            void* target;
+            void* texture{nullptr};
+            void* pin{nullptr};
+            unsigned int passCount{0};
+
+            ~ActorMaskFrame()
+            {
+                if (s_actorMaskFrame_ == this) s_actorMaskFrame_ = nullptr;
+                if (pin) engine.il2cpp_.gchandleFree(pin);
+            }
+        };
+
+        static void DetourDeferredExecute(void* self, void* context, const void* renderingData, const void* method)
+        {
+            const auto original = reinterpret_cast<DeferredExecuteFn>(s_originalDeferredExecute_);
+            auto* frame = s_actorMaskFrame_;
+            if (frame) ++frame->passCount;
+            original(self, context, renderingData, method);
+            if (frame && frame->passCount == 1u && renderingData)
+                frame->engine.ObserveActorMask(*frame, self, renderingData);
+        }
+
+        void ObserveActorMask(ActorMaskFrame& frame, void* pass, const void* renderingData)
+        {
+            const auto* cameraData = static_cast<const uint8_t*>(renderingData) + actorCameraDataOffset_;
+            void* camera = nullptr;
+            void* target = nullptr;
+            std::memcpy(&camera, cameraData + actorCameraOffset_, sizeof(camera));
+            std::memcpy(&target, cameraData + actorTargetOffset_, sizeof(target));
+            if (camera != frame.camera || target != frame.target || !cameraData[actorDefaultViewportOffset_])
+                return;
+
+            void* handle = nullptr;
+            il2cpp_.fieldGetValue(pass, actorInfoField_, &handle);
+            if (!handle) return;
+            if (void* texture = il2cpp_.Invoke(mActorInfoGetTexture_, handle))
+            {
+                frame.pin = il2cpp_.gchandleNew(texture, false);
+                if (frame.pin) frame.texture = texture;
+            }
+        }
+
+        void* ResolveActorMaskHookTarget()
+        {
+            // DMM 2026-11-08 dump: VLDeferredPass.Execute stores its _additionalInfoTexture
+            // as the third color attachment. RTHandle.get_rt exposes its RenderTexture.
+            const auto urp = [&](const char* ns, const char* name) {
+                return il2cpp_.FindClass("Unity.RenderPipelines.Universal.Runtime.dll", ns, name);
+            };
+            const auto fieldOfType = [&](void* owner, const char* name, Il2CppDetail::MethodType type) -> void* {
+                void* field = owner ? il2cpp_.classGetFieldFromName(owner, name) : nullptr;
+                if (!field || (il2cpp_.fieldGetFlags(field) & 0x10u) ||
+                    !il2cpp_.TypeMatches(il2cpp_.fieldGetType(field), type)) return nullptr;
+                return field;
+            };
+            const auto valueSize = [&](void* klass) -> int {
+                uint32_t alignment = 0;
+                return klass && il2cpp_.classIsValuetype(klass) ? il2cpp_.classValueSize(klass, &alignment) : 0;
+            };
+            const auto structOffset = [&](void* field, int ownerSize, int size, int& offset) {
+                if (!field || size <= 0) return false;
+                constexpr int kIl2CppBoxHeaderSize = 2 * sizeof(void*);
+                const int unboxed = il2cpp_.fieldGetOffset(field) - kIl2CppBoxHeaderSize;
+                if (unboxed < 0 || unboxed > ownerSize - size) return false;
+                offset = unboxed;
+                return true;
+            };
+
+            void* pass = urp("VL.Rendering", "VLDeferredPass");
+            void* renderingData = urp("UnityEngine.Rendering.Universal", "RenderingData");
+            void* cameraData = urp("UnityEngine.Rendering.Universal", "CameraData");
+            void* context = il2cpp_.FindClass("UnityEngine.CoreModule.dll", "UnityEngine.Rendering", "ScriptableRenderContext");
+            void* rtHandle = il2cpp_.FindClass("Unity.RenderPipelines.Core.Runtime.dll", "UnityEngine.Rendering", "RTHandle");
+            if (!context || valueSize(context) != sizeof(void*) || !rtHandle) return nullptr;
+            const auto* execute = il2cpp_.FindMethodExact(pass, "Execute", false, {0x01},
+                {{0x11, context}, {0x11, renderingData, true}});
+            mActorInfoGetTexture_ = il2cpp_.FindMethodExact(rtHandle, "get_rt", false, {0x12, renderTextureClass_}, {});
+            actorInfoField_ = fieldOfType(pass, "_additionalInfoTexture", {0x12, rtHandle});
+            const int cameraDataSize = valueSize(cameraData);
+            if (!execute || !mActorInfoGetTexture_ || !actorInfoField_ || !cameraData ||
+                !structOffset(fieldOfType(renderingData, "cameraData", {0x11, cameraData}),
+                    valueSize(renderingData), cameraDataSize, actorCameraDataOffset_) ||
+                !structOffset(fieldOfType(cameraData, "camera", {0x12, cameraClass_}),
+                    cameraDataSize, sizeof(void*), actorCameraOffset_) ||
+                !structOffset(fieldOfType(cameraData, "targetTexture", {0x12, renderTextureClass_}),
+                    cameraDataSize, sizeof(void*), actorTargetOffset_) ||
+                !structOffset(fieldOfType(cameraData, "isDefaultViewport", {0x02}),
+                    cameraDataSize, sizeof(bool), actorDefaultViewportOffset_))
+                return nullptr;
+
+            // The x64 IL2CPP MethodInfo starts with the generated method pointer.
+            void* target = nullptr;
+            std::memcpy(&target, execute, sizeof(target));
+            MEMORY_BASIC_INFORMATION memory{};
+            if (!target || !VirtualQuery(target, &memory, sizeof(memory)) ||
+                memory.AllocationBase != GetModuleHandleW(L"GameAssembly.dll") || memory.State != MEM_COMMIT ||
+                (memory.Protect & (PAGE_GUARD | PAGE_NOACCESS)) ||
+                !(memory.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+                return nullptr;
+            return target;
+        }
+
+        bool EnsureActorMaskHook()
+        {
+            std::lock_guard<std::mutex> lock(actorHookMutex_);
+            if (actorHookTarget_) return true;
+            if (actorHookTried_ || shuttingDown_.load(std::memory_order_acquire)) return false;
+            actorHookTried_ = true;
+
+            GakuHookService hooks{};
+            {
+                std::lock_guard<std::mutex> hostLock(hostMutex_);
+                hooks = hookService_;
+            }
+            if (!hooks.acquireBatch || !hooks.release || !il2cpp_.classGetFieldFromName ||
+                !il2cpp_.fieldGetFlags || !il2cpp_.fieldGetType || !il2cpp_.fieldGetOffset ||
+                !il2cpp_.classIsValuetype || !il2cpp_.classValueSize || !il2cpp_.fieldGetValue ||
+                !il2cpp_.gchandleNew || !il2cpp_.gchandleFree || !mTexGetNativePtr_)
+                return false;
+
+            void* target = ResolveActorMaskHookTarget();
+            if (!target) return false;
+            const GakuHookRequest request{target, reinterpret_cast<void*>(&DetourDeferredExecute), &s_originalDeferredExecute_};
+            if (hooks.acquireBatch(hooks.context, 1, &request) != GAKU_OK) return false;
+            actorHookTarget_ = target;
+            actorHookService_ = hooks;
+            return true;
+        }
+
+        void ReleaseActorMaskHook()
+        {
+            std::lock_guard<std::mutex> lock(actorHookMutex_);
+            if (actorHookTarget_)
+            {
+                actorHookService_.release(actorHookService_.context, actorHookTarget_);
+                actorHookTarget_ = nullptr;
+            }
+        }
+
+        bool CaptureRawBuffers(uint32_t width, uint32_t height, bool useAlpha,
+            std::vector<uint8_t>& outBlack, std::vector<uint8_t>& outWhite, std::vector<uint8_t>& outActorMask,
             PixelOrientation& outOrientation, std::string& outError)
         {
+            outActorMask.clear();
             {
                 std::lock_guard<std::mutex> lock(testMutex_);
                 if (testRender_)
                 {
-                    return testRender_(width, height, dualPassAlpha, outBlack, outWhite, outOrientation, outError);
+                    return testRender_(width, height, useAlpha, outBlack, outWhite, outOrientation, outError);
                 }
             }
 
@@ -2003,19 +2190,28 @@ namespace ScreenshotManager
                 il2cpp_.InvokeVoid(mCameraSetAspect_, cam, aArgs);
             }
 
-            auto renderAndRead = [&](std::vector<uint8_t>& outPixels, PixelOrientation& orient) -> bool {
-                if (!il2cpp_.InvokeVoid(mCameraRender_, cam))
+            int graphicsDevice = 0;
+            const bool direct3d11 = il2cpp_.ReadInt(mGetGraphicsDeviceType_, nullptr, graphicsDevice) &&
+                graphicsDevice == enumGraphicsD3D11_;
+            bool readD3D11 = false;
+            auto renderAndRead = [&](std::vector<uint8_t>& outPixels, PixelOrientation& orient,
+                ActorMaskFrame* actorFrame = nullptr) -> bool {
+                s_actorMaskFrame_ = actorFrame;
+                const bool rendered = il2cpp_.InvokeVoid(mCameraRender_, cam);
+                s_actorMaskFrame_ = nullptr;
+                if (!rendered)
                 {
                     outError = "Camera.Render raised an exception";
                     return false;
                 }
-                if (ReadbackTextureD3D11(rt, width, height, outPixels, orient)) return true;
+                readD3D11 = direct3d11 && ReadbackTextureD3D11(rt, width, height, outPixels, orient);
+                if (readD3D11) return true;
                 if (ReadbackTexture2DFallback(rt, width, height, outPixels, orient)) return true;
                 outError = "GPU texture readback failed";
                 return false;
             };
 
-            if (!dualPassAlpha)
+            if (!useAlpha)
             {
                 return renderAndRead(outBlack, outOrientation);
             }
@@ -2035,7 +2231,26 @@ namespace ScreenshotManager
                 return false;
             }
             PixelOrientation orientBlack{};
-            if (!renderAndRead(outBlack, orientBlack)) return false;
+            bool useActorMask = false;
+            {
+                ActorMaskFrame frame{*this, cam, rt};
+                const bool observeMask = direct3d11 && EnsureActorMaskHook();
+                if (!renderAndRead(outBlack, orientBlack, observeMask ? &frame : nullptr)) return false;
+                // Read the stored attachment only after Camera.Render has submitted the frame.
+                useActorMask = readD3D11 && frame.passCount == 1u &&
+                    ReadbackActorMask(frame.texture, width, height, outActorMask);
+            }
+            if (actorMaskLastUsed_ != static_cast<int>(useActorMask))
+            {
+                LogInfo(useActorMask ? "[ScreenshotManager] Actor alpha uses deferred actor mask" :
+                    "[ScreenshotManager] Actor alpha uses ACES fallback (deferred actor mask unavailable)");
+                actorMaskLastUsed_ = static_cast<int>(useActorMask);
+            }
+            if (useActorMask)
+            {
+                outOrientation = orientBlack;
+                return true;
+            }
 
             const UnityColor whiteClear{1.0f, 1.0f, 1.0f, 0.0f};
             if (!WriteCameraBackgroundColor(cam, whiteClear))
@@ -2135,7 +2350,7 @@ namespace ScreenshotManager
                 job.useAlpha = wantAlpha;
 
                 std::string capErr;
-                if (!CaptureRawBuffers(w, h, wantAlpha, job.blackRgba, job.whiteRgba, job.orientation, capErr))
+                if (!CaptureRawBuffers(w, h, wantAlpha, job.blackRgba, job.whiteRgba, job.actorMask, job.orientation, capErr))
                 {
                     FailTicket(*ticket, GAKU_E_UNAVAILABLE, capErr);
                     continue;
@@ -2198,20 +2413,8 @@ namespace ScreenshotManager
                 const size_t byteCount = static_cast<size_t>(job.width) * static_cast<size_t>(job.height) * 4u;
                 finalRgba.resize(byteCount);
 
-                bool converted = false;
-                if (job.useAlpha)
-                {
-                    converted = AlphaMatte::ExtractAlphaDifferenceMatte(
-                        job.width, job.height, job.blackRgba.data(), job.whiteRgba.data(),
-                        finalRgba.data(), job.orientation.flipVertical, job.orientation.flipHorizontal);
-                }
-                else
-                {
-                    converted = AlphaMatte::CopyOpaqueToRgba(
-                        job.width, job.height, job.blackRgba.data(),
-                        job.orientation.flipVertical, finalRgba.data(), job.orientation.flipHorizontal);
-                }
-
+                const bool converted = ConvertCapture(job.width, job.height, job.useAlpha, job.blackRgba, job.whiteRgba,
+                    job.actorMask, job.orientation, finalRgba.data());
                 if (!converted)
                 {
                     FailTicket(*job.ticket, GAKU_E_INTERNAL, "Pixel buffer conversion failed");
@@ -2772,6 +2975,7 @@ namespace ScreenshotManager
         int enumRtArgb32_{0};
         int enumRtSrgb_{2};
         int enumTexRgba32_{4};
+        int enumGraphicsD3D11_{2};
 
         const void* mObjectAlive_{nullptr};
         const void* mObjectDestroyImmediate_{nullptr};
@@ -2803,6 +3007,7 @@ namespace ScreenshotManager
         const void* mRtCreate_{nullptr};
 
         const void* mTexGetNativePtr_{nullptr};
+        const void* mGetGraphicsDeviceType_{nullptr};
         const void* mTex2DCtor4_{nullptr};
         const void* mTex2DCtor2_{nullptr};
         const void* mTex2DReadPixels4_{nullptr};
@@ -2821,10 +3026,27 @@ namespace ScreenshotManager
         const void* mCamDataGetRenderScale_{nullptr};
         const void* mCamDataSetRenderScale_{nullptr};
 
+        using DeferredExecuteFn = void (*)(void*, void*, const void*, const void*);
+        static inline void* s_originalDeferredExecute_{nullptr};
+        static inline thread_local ActorMaskFrame* s_actorMaskFrame_{nullptr};
+        std::mutex actorHookMutex_;
+        bool actorHookTried_{false};
+        void* actorHookTarget_{nullptr};
+        GakuHookService actorHookService_{};
+        void* actorInfoField_{nullptr};
+        const void* mActorInfoGetTexture_{nullptr};
+        int actorCameraDataOffset_{0};
+        int actorCameraOffset_{0};
+        int actorTargetOffset_{0};
+        int actorDefaultViewportOffset_{0};
+        int actorMaskLastUsed_{-1};
+
         // Pooled GPU & immediate readback buffers (Unity main thread only)
         D3D11ReadbackPool offscreenPool_;
+        D3D11ReadbackPool actorMaskPool_;
         std::vector<uint8_t> immediateBlack_;
         std::vector<uint8_t> immediateWhite_;
+        std::vector<uint8_t> immediateActorMask_;
 
         // Tickets, queues, and worker thread
         std::mutex ticketMutex_;
