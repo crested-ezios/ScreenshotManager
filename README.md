@@ -2,13 +2,14 @@
 
 # ScreenshotManager
 
-Independent GakuLoader v1 native plugin providing multi-resolution offscreen screenshot capture and ACES-calibrated Green Screen alpha extraction.
+Independent GakuLoader v1 native plugin for multi-resolution offscreen screenshots and transparent actor captures.
 
 ## Features
 
 - **Multi-Resolution Offscreen Rendering**: Renders `Camera.main` directly to temporary `RenderTexture` targets from native window size up to 4K (`3840x2160`), portrait 4K (`2160x3840`), and custom dimensions (capped at `7680px`), saving/restoring `targetTexture`, `aspect`, `clearFlags`, `backgroundColor`, and URP `renderScale`.
 - **D3D11 GPU Readback + Fallback**: Reads back pixels via `Texture.GetNativeTexturePtr()` and a pooled `ID3D11Texture2D` staging buffer, with a `Texture2D.ReadPixels` fallback.
-- **ACES-Calibrated Alpha Matte (`src/AlphaMatte.hpp`)**: Dual-pass black/white difference matting that calibrates tonemapped white ceiling delta from background samples and recovers straight unpremultiplied RGB without green/black/white fringes.
+- **Transparent PNGs.** `Auto` uses ACES-calibrated black/white difference matting when GakuMotion Green Screen is active. `Force transparent` requests the same matte in any scene.
+- **Actor cutout.** This opt-in PNG mode pairs the offscreen color with the game's deferred actor IDs. Choose it in the panel or use `alpha_mode: "actor_cutout"` with `screenshot.capture_3d`. F7 uses the saved panel settings. The mask has binary coverage for visible deferred actor surfaces. Forward-rendered transparent materials and effects may be missing. It requires D3D11 and a readable actor attachment. An unavailable attachment or a frame with no actor pixels returns an error. The `screenshotmanager.capture/v1` modes keep their existing behavior.
 - **Atomic WIC Image Encoding (`src/WicImageWriter.hpp`)**: Background-threaded PNG (`32bppBGRA` / `24bppBGR`) and JPEG (`24bppBGR` + `ImageQuality`) encoding with atomic temp-file replacement.
 - **Public & Host Services**:
   - `screenshotmanager.capture/v1` (`include/GakuScreenshot.h`) exposing `GakuScreenshotServiceV1`: async ticketed file captures (`requestFileCapture` / `pollCapture` / `releaseTicket`), synchronous `captureFrameImmediate`, and `IDXGISwapChain::Present` backbuffer capture hooks (`armPresentCapture`, `consumePresentCapture`, `cancelPresentCapture`) for opaque full-window consumers (e.g. `VideoExporter`).

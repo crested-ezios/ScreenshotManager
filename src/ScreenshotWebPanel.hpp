@@ -322,6 +322,17 @@ namespace ScreenshotManager::WebPanel
             return CmdResult::Err("unknown_method", "Unknown method: " + method);
         }
 
+        static const char* ActorCutoutErrorName(ActorCutoutError error) noexcept
+        {
+            switch (error)
+            {
+            case ActorCutoutError::Direct3D11: return "direct3d11";
+            case ActorCutoutError::Attachment: return "attachment";
+            case ActorCutoutError::NoActor: return "no_actor";
+            default: return "";
+            }
+        }
+
         static bool ParseConfigFields(const GakuMotion::jsonlite::Value& src, ScreenshotConfig& next,
             const std::string& defaultDir, std::string& error)
         {
@@ -375,9 +386,14 @@ namespace ScreenshotManager::WebPanel
             {
                 if (!ParseAlphaModeValue(aVal, next.alphaMode))
                 {
-                    error = "alphaMode must be 'auto_greenscreen', 'force_transparent', or 'opaque'";
+                    error = "alphaMode must be 'auto_greenscreen', 'force_transparent', 'actor_cutout', or 'opaque'";
                     return false;
                 }
+            }
+            if (next.alphaMode == kActorCutoutAlphaMode && next.imageFormat != GAKU_IMAGE_PNG)
+            {
+                error = "Actor cutout requires PNG";
+                return false;
             }
             if (const auto* dirVal = src.Find("outputDir"))
             {
@@ -454,7 +470,8 @@ namespace ScreenshotManager::WebPanel
             std::memcpy(req.outputPathUtf8, targetUtf8.c_str(), targetUtf8.size() + 1u);
 
             uint64_t ticket = 0;
-            const GakuStatus st = engine_.RequestFileCapture(&req, &ticket, outDir);
+            const GakuStatus st = engine_.RequestConfiguredFileCapture(req, &ticket, outDir,
+                CaptureTicketLifetime::UntilCompletion);
             if (st == GAKU_E_UNAVAILABLE)
                 return CmdResult::Err("not_ready", "Game runtime or main camera is not ready");
             if (st != GAKU_OK)
@@ -628,7 +645,8 @@ namespace ScreenshotManager::WebPanel
                     ",\"hasAlpha\":" + JsonBool(c.hasAlpha) +
                     ",\"sizeBytes\":" + std::to_string(c.sizeBytes) +
                     ",\"timestamp\":" + JsonString(c.timestamp) +
-                    ",\"error\":" + JsonString(c.errorMessage) + "}");
+                    ",\"error\":" + JsonString(c.errorMessage) +
+                    ",\"actorCutoutError\":" + JsonString(ActorCutoutErrorName(c.actorCutoutError)) + "}");
             }
 
             const bool baseline = baselinePending_;
