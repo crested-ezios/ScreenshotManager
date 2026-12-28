@@ -2,13 +2,14 @@
 
 # ScreenshotManager
 
-Independent GakuLoader v1 native plugin providing multi-resolution offscreen screenshot capture and ACES-calibrated Green Screen alpha extraction.
+Independent GakuLoader v1 native plugin for multi-resolution offscreen screenshots and transparent actor captures.
 
 ## Features
 
 - **Multi-Resolution Offscreen Rendering**: Renders `Camera.main` directly to temporary `RenderTexture` targets from native window size up to 4K (`3840x2160`), portrait 4K (`2160x3840`), and custom dimensions (capped at `7680px`), saving/restoring `targetTexture`, `aspect`, `clearFlags`, `backgroundColor`, and URP `renderScale`.
 - **D3D11 GPU Readback + Fallback**: Reads back pixels via `Texture.GetNativeTexturePtr()` and a pooled `ID3D11Texture2D` staging buffer, with a `Texture2D.ReadPixels` fallback.
-- **ACES-Calibrated Alpha Matte (`src/AlphaMatte.hpp`)**: Dual-pass black/white difference matting that calibrates tonemapped white ceiling delta from background samples and recovers straight unpremultiplied RGB without green/black/white fringes.
+- **Transparent PNGs.** `Auto` uses ACES-calibrated black/white difference matting when GakuMotion Green Screen is active. `Force transparent` requests the same matte in any scene. This matte can represent intermediate alpha at hair edges, translucent fabric, and effects that respond to the two background colors.
+- **Actor cutout.** This PNG mode uses the game's deferred actor IDs to assign alpha 255 to covered pixels and 0 elsewhere. Covered pixels keep the rendered RGB. Forward-rendered parts and effects can appear in that RGB over a covered surface, and their coverage can be missing where they extend beyond the mask. Choose the mode in the panel or use `alpha_mode: "actor_cutout"` with `screenshot.capture_3d`. F7 uses the saved panel settings. D3D11 and a readable actor attachment are required. An unavailable attachment or a frame with no actor pixels returns an error. A result with `hasAlpha: true` has an alpha channel, including in the binary actor-cutout PNG. The public `screenshotmanager.capture/v1` exposes Auto, Force transparent, and Opaque.
 - **Atomic WIC Image Encoding (`src/WicImageWriter.hpp`)**: Background-threaded PNG (`32bppBGRA` / `24bppBGR`) and JPEG (`24bppBGR` + `ImageQuality`) encoding with atomic temp-file replacement.
 - **Public & Host Services**:
   - `screenshotmanager.capture/v1` (`include/GakuScreenshot.h`) exposing `GakuScreenshotServiceV1`: async ticketed file captures (`requestFileCapture` / `pollCapture` / `releaseTicket`), synchronous `captureFrameImmediate`, and `IDXGISwapChain::Present` backbuffer capture hooks (`armPresentCapture`, `consumePresentCapture`, `cancelPresentCapture`) for opaque full-window consumers (e.g. `VideoExporter`).

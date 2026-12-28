@@ -34,6 +34,8 @@ namespace ScreenshotManager
 {
     inline constexpr uint32_t kMaxCaptureDimension = 7680u;
     inline constexpr uint32_t kDefaultJpegQuality = 92u;
+    // Private config and tool mode. The screenshotmanager.capture/v1 enum stays unchanged.
+    inline constexpr uint32_t kActorCutoutAlphaMode = 3u;
 
     inline bool Utf8ToWide(std::string_view input, std::wstring& output)
     {
@@ -176,6 +178,7 @@ namespace ScreenshotManager
         {
         case GAKU_SCREENSHOT_ALPHA_FORCE_TRANSPARENT: return "force_transparent";
         case GAKU_SCREENSHOT_ALPHA_OPAQUE: return "opaque";
+        case kActorCutoutAlphaMode: return "actor_cutout";
         default: return "auto_greenscreen";
         }
     }
@@ -221,6 +224,11 @@ namespace ScreenshotManager
             if (lower == "force_transparent" || lower == "transparent")
             {
                 out = GAKU_SCREENSHOT_ALPHA_FORCE_TRANSPARENT;
+                return true;
+            }
+            if (lower == "actor_cutout")
+            {
+                out = kActorCutoutAlphaMode;
                 return true;
             }
             if (lower == "opaque")

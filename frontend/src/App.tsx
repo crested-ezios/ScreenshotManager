@@ -176,9 +176,11 @@ export default function App() {
   const detectedPresetId = resolvePresetId(config.width, config.height)
   const activePresetId = customActive && detectedPresetId !== 'custom' ? 'custom' : detectedPresetId
 
+  const actorCutout = config.alphaMode === 'actor_cutout'
+  const actorCutoutNeedsPng = actorCutout && config.imageFormat === 'jpeg'
   const effectiveAlphaActive =
     config.imageFormat === 'png' &&
-    (config.alphaMode === 'force_transparent' ||
+    (actorCutout || config.alphaMode === 'force_transparent' ||
       (config.alphaMode === 'auto_greenscreen' && capabilities.greenScreenDetected))
 
   const effectiveWidth = config.width === 0 ? capabilities.windowWidth : config.width
@@ -249,7 +251,7 @@ export default function App() {
               </Button>
               <Button
                 type="button"
-                disabled={busyCapture || !capabilities.cameraAvailable}
+                disabled={busyCapture || !capabilities.cameraAvailable || actorCutoutNeedsPng}
                 onClick={() => void screenshotStore.takeCapture()}
                 data-testid="capture-now-button"
               >
@@ -426,7 +428,11 @@ export default function App() {
                         </SelectTrigger>
                         <SelectContent>
                           {ALPHA_MODE_VALUES.map((mode) => (
-                            <SelectItem key={mode} value={mode}>
+                            <SelectItem
+                              key={mode}
+                              value={mode}
+                              disabled={mode === 'actor_cutout' && config.imageFormat === 'jpeg'}
+                            >
                               {alphaModeLabel(language, mode)}
                             </SelectItem>
                           ))}
@@ -448,7 +454,7 @@ export default function App() {
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="png">{imageFormatLabel(language, 'png')}</SelectItem>
-                            <SelectItem value="jpeg">{imageFormatLabel(language, 'jpeg')}</SelectItem>
+                            <SelectItem value="jpeg" disabled={actorCutout}>{imageFormatLabel(language, 'jpeg')}</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
@@ -482,7 +488,12 @@ export default function App() {
                       </div>
                     </div>
 
-                    {config.imageFormat === 'jpeg' && config.alphaMode !== 'opaque' && (
+                    {actorCutoutNeedsPng && (
+                      <p className="text-gaku-xs leading-relaxed text-warning">
+                        {t(language, 'actorCutoutPng')}
+                      </p>
+                    )}
+                    {config.imageFormat === 'jpeg' && !actorCutout && config.alphaMode !== 'opaque' && (
                       <p className="text-gaku-xs leading-relaxed text-warning">
                         {t(language, 'jpegAlphaWarning')}
                       </p>

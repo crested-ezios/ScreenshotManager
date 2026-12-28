@@ -1,4 +1,4 @@
-import type { AlphaMode, ImageFormat, ResolutionPresetId, UiLanguage } from './protocol'
+import type { ActorCutoutError, AlphaMode, ImageFormat, ResolutionPresetId, UiLanguage } from './protocol'
 
 const STRINGS = {
   'zh-CN': {
@@ -37,6 +37,11 @@ const STRINGS = {
     alphaModeLabel: '透明通道',
     alphaAuto: '自动绿幕',
     alphaForce: '强制透明',
+    alphaActorCutout: '角色抠图',
+    actorCutoutPng: '角色抠图需要 PNG。',
+    actorCutoutDirect3D: '角色抠图需要 Direct3D 11。切换图形后端后重试。',
+    actorCutoutAttachment: '无法读取角色遮罩。可切换至强制透明。',
+    actorCutoutNoActor: '画面中未找到可抠取的角色。调整镜头后重试。',
     alphaOpaque: '不透明',
     fileFormatLabel: '格式',
     formatPng: 'PNG',
@@ -84,6 +89,11 @@ const STRINGS = {
     alphaModeLabel: '透明通道',
     alphaAuto: '自動綠幕',
     alphaForce: '強制透明',
+    alphaActorCutout: '角色去背',
+    actorCutoutPng: '角色去背需要 PNG。',
+    actorCutoutDirect3D: '角色去背需要 Direct3D 11。切換圖形後端後重試。',
+    actorCutoutAttachment: '無法讀取角色遮罩。可切換至強制透明。',
+    actorCutoutNoActor: '畫面中找不到可去背的角色。調整鏡頭後重試。',
     alphaOpaque: '不透明',
     fileFormatLabel: '格式',
     formatPng: 'PNG',
@@ -131,6 +141,11 @@ const STRINGS = {
     alphaModeLabel: 'Alpha mode',
     alphaAuto: 'Auto green screen',
     alphaForce: 'Force transparent',
+    alphaActorCutout: 'Actor cutout',
+    actorCutoutPng: 'Actor cutout requires PNG.',
+    actorCutoutDirect3D: 'Actor cutout requires Direct3D 11. Switch graphics backends and try again.',
+    actorCutoutAttachment: 'The actor mask is unavailable. Try Force transparent.',
+    actorCutoutNoActor: 'No actors were found in the mask. Adjust the camera and try again.',
     alphaOpaque: 'Opaque',
     fileFormatLabel: 'Format',
     formatPng: 'PNG',
@@ -178,6 +193,11 @@ const STRINGS = {
     alphaModeLabel: 'アルファモード',
     alphaAuto: 'グリーンスクリーン自動',
     alphaForce: '強制透過',
+    alphaActorCutout: 'キャラクター切り抜き',
+    actorCutoutPng: 'キャラクター切り抜きには PNG が必要です。',
+    actorCutoutDirect3D: '切り抜きには Direct3D 11 が必要です。グラフィックス API を切り替えてください。',
+    actorCutoutAttachment: 'キャラクターのマスクを取得できません。強制透過に切り替えてください。',
+    actorCutoutNoActor: '切り抜けるキャラクターが見つかりません。カメラを調整してください。',
     alphaOpaque: '不透明',
     fileFormatLabel: '形式',
     formatPng: 'PNG',
@@ -223,6 +243,8 @@ export function alphaModeLabel(lang: UiLanguage, mode: AlphaMode): string {
       return t(lang, 'alphaAuto')
     case 'force_transparent':
       return t(lang, 'alphaForce')
+    case 'actor_cutout':
+      return t(lang, 'alphaActorCutout')
     case 'opaque':
       return t(lang, 'alphaOpaque')
   }
@@ -291,7 +313,15 @@ export function msgCaptureSaved(
   }
 }
 
-export function msgCaptureFailed(lang: UiLanguage, detail: string): string {
+export function msgCaptureFailed(lang: UiLanguage, detail: string, actorError?: ActorCutoutError | ''): string {
+  switch (actorError) {
+    case 'direct3d11':
+      return t(lang, 'actorCutoutDirect3D')
+    case 'attachment':
+      return t(lang, 'actorCutoutAttachment')
+    case 'no_actor':
+      return t(lang, 'actorCutoutNoActor')
+  }
   const cause = detail || (lang === 'en' ? 'unknown error' : lang === 'ja' ? '不明なエラー' : '未知错误')
   switch (lang) {
     case 'en':

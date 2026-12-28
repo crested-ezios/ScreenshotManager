@@ -79,6 +79,48 @@ describe('ScreenshotManager UI', () => {
     })
   })
 
+  it('offers actor cutout without green screen and keeps it restricted to PNG', async () => {
+    const user = userEvent.setup()
+    const spy = vi.spyOn(bridge, 'request')
+    render(<App />)
+
+    act(() => bridge.setGreenScreen(false))
+    await act(async () => {
+      await user.click(screen.getByRole('combobox', { name: '透明通道' }))
+      await user.click(screen.getByRole('option', { name: '角色抠图' }))
+    })
+    await waitFor(() => {
+      expect(spy).toHaveBeenCalledWith('config.set', { alphaMode: 'actor_cutout' })
+      expect(screen.getByTestId('effective-alpha-badge')).toHaveTextContent('透明 RGBA')
+    })
+
+    await act(async () => {
+      await user.click(screen.getByRole('combobox', { name: '格式' }))
+    })
+    expect(screen.getByRole('option', { name: 'JPEG' })).toHaveAttribute('data-disabled')
+    await act(async () => {
+      await user.keyboard('{Escape}')
+    })
+
+    act(() => bridge.push('capture.completed', {
+      ticket: 1,
+      ok: false,
+      path: '',
+      fileName: '',
+      width: 0,
+      height: 0,
+      imageFormat: 'png',
+      hasAlpha: false,
+      sizeBytes: 0,
+      timestamp: '',
+      error: 'No actor pixels in the deferred mask',
+      actorCutoutError: 'no_actor',
+    }))
+    await waitFor(() => {
+      expect(screen.getByTestId('action-notice')).toHaveTextContent('画面中未找到可抠取的角色。')
+    })
+  })
+
   it('triggers capture.take and appends completed screenshot to recent captures', async () => {
     const user = userEvent.setup()
     render(<App />)
